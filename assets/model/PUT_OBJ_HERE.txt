@@ -1,0 +1,1 @@
+Put OBJ files here (e.g. spacecoffee.obj). Body names are mapped to entity ids in config/model_map.yaml. If no .obj is present the viewer builds the satellite from primitives.

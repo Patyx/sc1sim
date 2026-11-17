@@ -1,0 +1,489 @@
+import { useEffect, useRef, useState } from "react";
+import { grabFrame, SceneManager, type ViewName } from "../viewer/SceneManager";
+import type { OrbitView } from "../viewer/OrbitView";
+import { overlayInfo } from "../viewer/SatelliteView";
+import { commandAxis, toggleManualMode, manualOn, manualKind, axisInfo, axisCmd, AXIS_COLORS } from "../lib/manual";
+import { api, clearHighlight, rest, select, setHovered, setSettings, setTempAbsolute, setUi, store, tm, tm1, useVersion, type Overlay } from "../lib/store";
+import { marginCss } from "../viewer/linkBeam";
+import { realStatus } from "../viewer/earth";
+import { DEG, fmtNum } from "../lib/format";
+import { cmapGradient } from "../lib/colormap";
+import GroundView from "./GroundView";
+import { entityStatus } from "./Overview";
+import { subsystemStates } from "../lib/states";
+
+const TABS: [ViewName, string][] = [["orbit", "ORBIT"], ["satellite", "SATELLITE"], ["ground", "GROUND"], ["camera", "CAMERA"]];
+const OVERLAYS: [Overlay, string][] = [["none", "none"], ["temp", "temperature"], ["power", "solar power"], ["illum", "illumination"], ["heat", "absorbed heat"]];
+
+export default function Viewer() {
+  const host = useRef<HTMLDivElement>(null);
+  const sm = useRef<SceneManager | null>(null);
+  const [view, setView] = useState<ViewName>("orbit");
+  const [follow, setFollow] = useState(false);
+  useVersion();
+
+  useEffect(() => {
+    const m = new SceneManager(host.current!);
+    m.onPick = (id) => {
+      if (id.startsWith("mtq:")) {   // phase 8: manual arrows command rotation about a body axis
+        const [, a, d] = id.split(":");
+        commandAxis("xyz".indexOf(a), d === "positive" ? 1 : -1);
+        return;
+      }
+      select(id);
+    };
+    m.onEmpty = clearHighlight;
+    m.onHover = setHovered;
+    sm.current = m;
+    return () => m.dispose();
+  }, []);
+  useEffect(() => { sm.current?.setView(view); setUi({ view }); }, [view]);
+  const [mouse, setMouse] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => sm.current?.view<OrbitView>("orbit")?.setFollow(follow), [follow]);
+
+  return (
+    <div className="viewer">
+      <div className="view-tabs">
+        {TABS.map(([k, l]) => (
+          <button key={k} className={"tab" + (view === k ? " on" : "")} onClick={() => setView(k)}>{l}</button>
+        ))}
+        <div className="spacer" />
+        {view !== "ground" && (
+          <>
+            <span className="seg" title="Earth rendering: map look or realistic textures (assets/ day, night lights, clouds)">
+              <button className={!store.settings.realistic ? "on" : ""} onClick={() => setSettings({ realistic: false })}>MAP</button>
+              <button className={store.settings.realistic ? "on" : ""} onClick={() => setSettings({ realistic: true })}>REALISTIC</button>
+            </span>
+            {store.settings.realistic && (
+              <button className={"chip" + (store.settings.clouds ? " on" : "")} title="Cloud layer" onClick={() => setSettings({ clouds: !store.settings.clouds })}>CLOUDS</button>
+            )}
+            {store.settings.realistic && realStatus.state === "missing" && (
+              <span className="vt-note" title={`Not found in assets/: ${realStatus.missing.join(", ")}`}>textures missing in assets/ – current look</span>
+            )}
+            {store.settings.realistic && realStatus.state === "ok" && realStatus.missing.length > 0 && (
+              <span className="vt-note" title={realStatus.missing.join(", ")}>{realStatus.missing.length} texture(s) missing</span>
+            )}
+            {store.settings.realistic && realStatus.state === "loading" && <span className="vt-note dim">loading textures…</span>}
+          </>
+        )}
+        {(view === "orbit" || view === "satellite") && (
+          <button className={"chip" + (store.fieldLines ? " on" : "")} title="Geomagnetic field lines"
+            onClick={() => setUi({ fieldLines: !store.fieldLines })}>B FIELD</button>
+        )}
+        {view === "satellite" && (
+          <>
+            <span className="vt-label">OVERLAY</span>
+            <select className="vt-select" value={store.overlay} onChange={(e) => setUi({ overlay: e.target.value as Overlay })}>
+              {OVERLAYS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            {store.overlay === "temp" && (
+              <span className="seg" title="Relative: colours span the current min..max. Absolute: each part coloured within its own operating limits (0 = min, 1 = max).">
+                <button className={!store.tempAbsolute ? "on" : ""} onClick={() => setTempAbsolute(false)}>REL</button>
+                <button className={store.tempAbsolute ? "on" : ""} onClick={() => setTempAbsolute(true)}>ABS</button>
+              </span>
+            )}
+            <button className={"chip" + (store.xray || store.overlay !== "none" ? " on" : "")}
+              title="Translucent shell, internal blocks visible (always on with an overlay)"
+              onClick={() => setUi({ xray: !store.xray })}>X-RAY</button>
+          </>
+        )}
+        {view === "satellite" && (
+          <span className="seg" title="BODY: camera turns with the satellite. STABLE: camera fixed in the orbit frame (velocity right, zenith up), the satellite rotates in front of it.">
+            <button className={!store.settings.satStable ? "on" : ""} onClick={() => setSettings({ satStable: false })}>BODY</button>
+            <button className={store.settings.satStable ? "on" : ""} onClick={() => setSettings({ satStable: true })}>STABLE</button>
+          </span>
+        )}
+        {view === "camera" && <TakePicture />}
+        {view === "orbit" && (
+          <button className={"chip" + (follow ? " on" : "")} onClick={() => setFollow(!follow)}>FOLLOW SAT</button>
+        )}
+      </div>
+      <div className="view-host" ref={host}
+        onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const z = store.settings.uiScale; setMouse({ x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z }); }}
+        onMouseLeave={() => setMouse(null)} />
+      {view === "satellite" && mouse && store.hovered && <HoverBox id={store.hovered} x={mouse.x} y={mouse.y} />}
+      {view === "orbit" && <OrbitHud />}
+      {view === "satellite" && <SatHud />}
+      {view === "satellite" && store.overlay !== "none" && <Legend />}
+      {view === "ground" && <div className="view-overlay"><GroundView /></div>}
+      {view === "camera" && <CamHud />}
+      {view === "camera" && <CamManual />}
+      {(view === "camera" || view === "satellite") && <ManualKeys />}
+    </div>
+  );
+}
+
+/** Collapsible HUD box (hidden entirely with Settings > Show HUD boxes). */
+function Hud({ title, children }: { title: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(true);
+  if (!store.settings.showHud) return null;
+  return (
+    <div className={"hud" + (open ? "" : " closed")}>
+      <div className="hud-title" onClick={() => setOpen(!open)} title="Collapse / expand">{title} <span>{open ? "▾" : "▸"}</span></div>
+      {open && children}
+    </div>
+  );
+}
+
+function OrbitHud() {
+  useVersion();
+  return (
+    <Hud title="ORBIT">
+      <Row k="Altitude" v={`${fmtNum(tm1("orbit.alt") / 1000)} km`} tip="Geodetic altitude (orbit.alt)" />
+      <Row k="Lat / lon" v={`${(tm1("orbit.lat") * DEG).toFixed(1)}° ${(tm1("orbit.lon") * DEG).toFixed(1)}°`} tip="Sub-satellite point (orbit.lat, orbit.lon)" />
+      <Row k="Inclination" v={`${(tm1("orbit.inc") * DEG).toFixed(2)}°`} tip="Osculating inclination (orbit.inc)" />
+      <Row k="Beta angle" v={`${(tm1("env.beta") * DEG).toFixed(0)}°`} tip="Angle between the Sun and the orbit plane (env.beta)" />
+      <Row k="Local time" v={`${fmtNum(tm1("env.lst") / 3600)} h`} tip="Mean local solar time below the satellite (env.lst)" />
+      <Row k="Period" v={`${fmtNum(tm1("orbit.period") / 60)} min`} tip="Orbital period (orbit.period)" />
+      <div className="hud-legend">
+        <span><i style={{ background: "#ffb347" }} />SC / GS</span>
+        <span><i style={{ background: "#5ad1e6" }} />TRACK</span>
+        <span><i style={{ background: marginCss() }} />LINK</span>
+        {store.fieldLines && <span><i style={{ background: "#9dff6a" }} />B</span>}
+      </div>
+    </Hud>
+  );
+}
+
+const vecTxt = (v: number[] | null, f: (x: number) => string) => (v ? v.map(f).join(" ") : "—");
+
+function SatHud() {
+  useVersion();
+  const q = tm("att.q_bi");
+  const w = tm("att.w_b");
+  const md = tm("adcs.mtq_dipole");
+  const tq = tm("att.tau_mtq");
+  const active = store.channels.get("adcs.mode")?.enum?.[Math.round(tm1("adcs.mode"))] ?? "—";
+  const b = tm("att.b_b");
+  return (
+    <Hud title="ATTITUDE">
+      <ParamSelect id="att.model" label="Model" tip="att.model: ideal = attitude follows the target exactly; dynamic = rigid-body dynamics with magnetorquers" />
+      <ParamSelect id="adcs.mode" label="ADCS mode" tip="adcs.mode: commanded ADCS mode (live); the list comes from the parameter's options" />
+      <ParamSelect id="adcs.detumble_next" label="After detumble" tip="adcs.detumble_next: mode entered automatically when detumble completes (stay = keep detumbling)" />
+      <TorquerSwitches compact keys />
+      <Row k="Active mode" v={active} tip="adcs.mode channel: the mode the ADCS is running (can differ after an automatic transition)" />
+      <Row k="Rotation rate" v={`${fmtNum(tm1("att.rate") * DEG)} °/s`} tip="att.rate: magnitude of the body angular rate (truth)" />
+      <Row k="  x y z" v={vecTxt(w, (x) => (x * DEG).toFixed(2))} tip="att.w_b: body angular rate per axis, °/s (cyan arcs)" />
+      <Row k="Pointing error" v={`${fmtNum(tm1("adcs.point_err") * DEG)}°`} tip="adcs.point_err: angle between the mode's primary axis and its target (0 in off/detumble)" />
+      <Row k="MTQ torque" v={vecTxt(tq, (x) => fmtNum(x * 1e6, 3))} tip="att.tau_mtq: magnetorquer torque per body axis, µN·m (orange arcs; half circle = maximum m_max·|B|)" />
+      <Row k="MTQ dipole" v={vecTxt(md, (x) => fmtNum(x * 1000, 3))} tip="adcs.mtq_dipole: commanded magnetic moment per axis, mA·m²" />
+      {b && <Row k="Field |B|" v={`${fmtNum(Math.hypot(b[0], b[1], b[2]) * 1e6)} µT`} tip="att.b_b: geomagnetic field strength at the satellite" />}
+      <Row k="Sunlight" v={`${(tm1("env.sun_fraction") * 100).toFixed(0)} %`} tip="env.sun_fraction: visible part of the solar disc" />
+      <Row k="Attitude" v={vecTxt(q, (x) => x.toFixed(2))} tip="att.q_bi: quaternion w x y z rotating body vectors into the inertial frame" />
+      <div className="hud-legend">
+        <span><i style={{ background: "#ffc14d" }} />SUN</span>
+        <span><i style={{ background: "#5ad1e6" }} />NADIR / ω</span>
+        <span><i style={{ background: "#d98cff" }} />VEL</span>
+        <span><i style={{ background: "#ff7a3d" }} />τ MTQ</span>
+        <span><i style={{ background: marginCss() }} />LINK</span>
+      </div>
+    </Hud>
+  );
+}
+
+function Legend() {
+  useVersion();
+  const o = overlayInfo;
+  return (
+    <div className="legend">
+      <div className="legend-title">{o.label} {o.unit && <span className="dim">[{o.unit}]</span>}</div>
+      <div className="legend-bar" style={{ background: cmapGradient(o.map) }} />
+      <div className="legend-ticks num">
+        {[0, 0.25, 0.5, 0.75, 1].map((f) => <span key={f}>{fmtNum(o.min + f * (o.max - o.min), 3)}</span>)}
+      </div>
+      <div className="legend-note dim">grey = no value for that part</div>
+    </div>
+  );
+}
+
+function CamHud() {
+  useVersion();
+  const nadir = tm("att.nadir_b"), sun = tm("att.sun_b");
+  const fov = ((store.params.get("camera.fov_h")?.value as number) ?? 0) * DEG;
+  const offNadir = nadir ? Math.acos(Math.max(-1, Math.min(1, nadir[2]))) * DEG : NaN;
+  const sunAng = sun ? Math.acos(Math.max(-1, Math.min(1, sun[2]))) * DEG : NaN;
+  const r = tm("orbit.r_eci");
+  const rho = r ? Math.asin(6378.137 / (Math.hypot(r[0], r[1], r[2]) / 1000)) * DEG : NaN;
+  const inView = tm1("gs.in_view") > 0.5;
+  return (
+    <>
+      <Hud title="CAMERA">
+        <Row k="Field of view" v={`${fov.toFixed(0)}°`} tip="camera.fov_h: horizontal field of view (edit on the Camera entity)" />
+        <Row k="Off nadir" v={`${offNadir.toFixed(0)}°`} tip="Angle between the boresight (+Z) and nadir" />
+        <Row k="Earth disc" v={`${(rho * 2).toFixed(0)}° wide`} tip="Angular diameter of the Earth from this altitude" />
+        <Row k="Sun angle" v={`${sunAng.toFixed(0)}°${sunAng < fov / 2 && tm1("env.sun_fraction") > 0 ? " IN FOV" : ""}`} tip="Angle between the boresight and the Sun" />
+        <Row k="Light" v={["SUNLIT", "PENUMBRA", "UMBRA"][Math.round(tm1("env.eclipse"))] ?? "—"} tip="env.eclipse" />
+        {inView && <Row k="Link margin" v={`${fmtNum(tm1("comms.margin"))} dB`} tip="comms.margin: downlink margin (link line colour)" />}
+        <div className="hud-legend"><span className="dim">view along +Z, +Y up</span></div>
+      </Hud>
+      <DeadzoneHud />
+      <ArcGadget />
+      <div className="cam-reticle" />
+    </>
+  );
+}
+
+/** phase 9: magnetorquer deadzone at a glance: authority per body axis, the angle between the
+ *  rotation the controller needs and the field, and the share of it the field allows now. */
+function DeadzoneHud() {
+  useVersion();
+  if (!store.settings.showHud || !store.channels.has("adcs.err_field_angle")) return null;
+  const auth = tm("adcs.auth");
+  const efa = tm1("adcs.err_field_angle") * DEG, cf = tm1("adcs.ctrl_frac") * 100, wpar = tm1("adcs.rate_along_b") * DEG;
+  const inDz = tm1("adcs.in_deadzone") > 0.5;
+  const col = ["#ff6b6b", "#7cff7c", "#6ba8ff"];
+  return (
+    <div className="hud hud-dz">
+      <div className="hud-title">FIELD / DEADZONE {inDz && <span className="neg" style={{ marginLeft: 6 }}>IN DEADZONE</span>}</div>
+      {auth && ["X", "Y", "Z"].map((a, k) => (
+        <div className="hud-row" key={a} title={`Torque authority about body ${a}: share of the maximum torque the field allows about this axis right now (adcs.auth)`}>
+          <span>Authority {a}</span>
+          <span className="ap-auth" style={{ width: 60, marginLeft: "auto", marginRight: 6 }}><i style={{ width: `${Math.max(0, Math.min(1, auth[k])) * 100}%`, background: col[k] }} /></span>
+          <b className="num">{(auth[k] * 100).toFixed(0)}%</b>
+        </div>
+      ))}
+      <Row k="Needed axis vs B" v={`${efa.toFixed(0)}°`} tip="adcs.err_field_angle: angle between the rotation the controller needs and the field line; inside adcs.deadzone_cone it cannot be produced now" />
+      <Row k="Correctable now" v={`${cf.toFixed(0)}%`} tip="adcs.ctrl_frac: share of the needed rotation the field allows right now" />
+      <Row k="Spin along B" v={`${wpar.toFixed(2)}°/s`} tip="adcs.rate_along_b: rotation about the field line; no torque can remove it until the field turns" />
+    </div>
+  );
+}
+
+/** 2D gadget: body rate (cyan) and magnetorquer torque (orange) per axis as arcs (half circle = full scale). */
+function ArcGadget() {
+  useVersion();
+  if (!store.settings.showHud) return null;
+  const w = tm("att.w_b") ?? [0, 0, 0], tq = tm("att.tau_mtq") ?? [0, 0, 0], b = tm("att.b_b");
+  const tmax = ((store.params.get("adcs.mtq_dipole")?.value as number) || 0.05) * (b ? Math.hypot(b[0], b[1], b[2]) : 0);
+  const wfull = (store.settings.rateFull * Math.PI) / 180;
+  const arc = (r: number, frac: number, col: string, key: string) => {
+    const f = Math.max(-1, Math.min(1, isFinite(frac) ? frac : 0));
+    if (Math.abs(f) < 0.005) return null;
+    const a1 = -Math.PI / 2, a2 = a1 + Math.PI * f;
+    const p = (a: number) => `${30 + r * Math.cos(a)},${30 + r * Math.sin(a)}`;
+    const large = Math.abs(a2 - a1) > Math.PI ? 1 : 0;
+    const sweep = f > 0 ? 1 : 0;
+    return (
+      <g key={key}>
+        <path d={`M${p(a1)} A${r},${r} 0 ${large} ${sweep} ${p(a2)}`} stroke={col} strokeWidth={2.5} fill="none" />
+        <circle cx={30 + r * Math.cos(a2)} cy={30 + r * Math.sin(a2)} r={3} fill={col} />
+      </g>
+    );
+  };
+  return (
+    <div className="arc-gadget" title={`Body rate (cyan, half circle = ${store.settings.rateFull} °/s, Settings) and magnetorquer torque (orange, half circle = m_max·|B|) per body axis. Sense: right-hand rule about the axis.`}>
+      {[0, 1, 2].map((k) => (
+        <div key={k} className="arc-cell">
+          <svg viewBox="0 0 60 60" width={56} height={56}>
+            <circle cx={30} cy={30} r={22} stroke="#1d272e" fill="none" />
+            <circle cx={30} cy={30} r={14} stroke="#1d272e" fill="none" />
+            {arc(22, w[k] / wfull, "#5ad1e6", "w")}
+            {arc(14, tmax > 0 ? tq[k] / tmax : 0, "#ff7a3d", "t")}
+            <text x={30} y={34} textAnchor="middle" fill="#c9d4da" fontSize={11}>{"XYZ"[k]}</text>
+          </svg>
+          <div className="num">{(w[k] * DEG).toFixed(2)}°/s</div>
+          <div className="num" style={{ color: "#ff9a5d" }}>{fmtNum(tq[k] * 1e6, 3)} µN·m</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Live enum parameter selector inside a HUD. */
+export function ParamSelect({ id, label, tip }: { id: string; label: string; tip?: string }) {
+  const p = store.params.get(id);
+  if (!p || !p.options) return null;
+  return (
+    <div className="hud-row hud-ctl" title={tip}>
+      <span>{label}</span>
+      <select value={String(p.value)} onChange={(e) => api.setParam(id, e.target.value)}>
+        {p.options.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function Row({ k, v, tip }: { k: string; v: string; tip?: string }) {
+  return (
+    <div className="hud-row" title={tip}><span>{k}</span><b className="num">{v}</b></div>
+  );
+}
+
+/** phase 7: manual magnetorquer control. The torquers are driven by clicking the curved arrows around
+ *  the satellite in the Satellite view (manual mode); this shows the active ones and the mode button. */
+export function TorquerSwitches({ compact = false, keys = false }: { compact?: boolean; keys?: boolean }) {
+  useVersion();
+  const modeP = store.params.get("adcs.mode");
+  if (!modeP?.options?.includes("manual")) return null;
+  const on = manualOn();
+  const kind = manualKind();
+  const hasKind = store.params.has("adcs.manual_kind");
+  return (
+    <div className={"mtq-sw" + (compact ? " compact" : "")}>
+      <div className="mtq-row">
+        <span>Manual {on ? kind : "off"}</span>
+        {hasKind && on && (
+          <span className="seg" title="adcs.manual_kind: torque = push about the axis, rate = hold a rotation rate (reaction-wheel style)">
+            {["torque", "rate"].map((k) => <button key={k} className={kind === k ? "on" : ""} title={k === "rate" ? "SAS: keys / arrows command a body rate; release = hold still" : "Keys / arrows command torque"} onClick={() => api.setParam("adcs.manual_kind", k)}>{k === "rate" ? "SAS" : "TORQUE"}</button>)}
+          </span>
+        )}
+        <button className={"chip" + (on ? " on" : "")} onClick={toggleManualMode}
+          title={on ? "Leave manual mode (back to the previous mode)" : "Enter ADCS manual mode"}>MANUAL MODE</button>
+      </div>
+      {on && <AxisPad keys={keys} />}
+    </div>
+  );
+}
+
+/** Camera view looks along +Z with +Y up (screen right = -X): [negative key, positive key] per body axis.
+ *  W nose up (-X), S down (+X); A left (+Y), D right (-Y); Q roll left (-Z), E roll right (+Z). */
+const CAM_KEYS = [["W", "S"], ["D", "A"], ["Q", "E"]];
+
+/** phase 8: Camera view manual control, reaction-wheel style: hold a key to command a rate about that
+ *  body axis, release to command zero (rate kind). */
+function ManualKeys() {
+  useVersion();
+  useEffect(() => {
+    if (!manualOn()) return;
+    const map: Record<string, [number, number]> = {};
+    CAM_KEYS.forEach(([n, p], k) => { map[n.toLowerCase()] = [k, -1]; map[p.toLowerCase()] = [k, 1]; });
+    const held = new Set<string>();
+    const down = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+      const m = map[e.key.toLowerCase()];
+      if (!m || held.has(e.key.toLowerCase())) return;
+      held.add(e.key.toLowerCase());
+      if (store.params.has("adcs.manual_kind") && manualKind() !== "rate") api.setParam("adcs.manual_kind", "rate");
+      commandAxis(m[0], m[1], false);
+    };
+    const up = (e: KeyboardEvent) => {
+      const m = map[e.key.toLowerCase()];
+      if (!m) return;
+      held.delete(e.key.toLowerCase());
+      commandAxis(m[0], 0, false);
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, [manualOn()]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+function CamManual() {
+  useVersion();
+  if (!store.settings.showHud || !store.params.get("adcs.mode")?.options?.includes("manual")) return null;
+  return (
+    <div className="cam-manual">
+      <div className="hud-title">MANUAL (REACTION-WHEEL STYLE)</div>
+      <TorquerSwitches compact keys />
+      {manualOn() && (
+        <div className="mtq-row" title="SAS: body rate commanded while a key is held (release = hold still)">
+          <span>SAS rate</span>
+          <input className="pinput set-num" type="number" min={0.1} max={20} step={0.5} value={store.settings.manualRate}
+            onChange={(e) => +e.target.value > 0 && setSettings({ manualRate: +e.target.value })} /> °/s
+        </div>
+      )}
+      {manualOn() && <div className="dim rsmall">hold W/S pitch, A/D yaw, Q/E roll; release = SAS holds still</div>}
+    </div>
+  );
+}
+
+/** phase 8: per-axis − / + buttons coloured like the axis triad, with error and authority indicators. */
+export function AxisPad({ keys = false }: { keys?: boolean }) {
+  useVersion();
+  const { auth, rateErr, attErr } = axisInfo();
+  const kind = manualKind();
+  const KEYS = CAM_KEYS;
+  return (
+    <div className="axispad">
+      {[0, 1, 2].map((k) => {
+        const c = axisCmd(k), col = AXIS_COLORS[k];
+        const au = auth ? Math.max(0, Math.min(1, auth[k])) : NaN;
+        const err = kind === "rate" ? rateErr?.[k] : attErr?.[k] ?? rateErr?.[k];
+        return (
+          <div key={k} className="ap-row">
+            <b style={{ color: col }}>{"XYZ"[k]}</b>
+            {(k === 1 ? [1, -1] : [-1, 1]).map((d) => (
+              <button key={d} className={c * d > 0 ? "on" : ""} style={{ borderColor: col }} onClick={() => commandAxis(k, d)}
+                title={`rotate ${d < 0 ? "−" : "+"}${"XYZ"[k]}${keys ? ` (key ${KEYS[k][d < 0 ? 0 : 1]})` : ""}`}>
+                {d < 0 ? "⟲" : "⟳"}{keys ? ` ${KEYS[k][d < 0 ? 0 : 1]}` : ""}</button>
+            ))}
+            <span className="ap-auth" title="Torque authority about this axis (adcs.auth)"><i style={{ width: `${isFinite(au) ? au * 100 : 0}%`, background: col }} /></span>
+            <span className="ap-err num" title={kind === "rate" ? "Rate error (adcs.rate_err), deg/s" : "Attitude error about the axis (adcs.att_err_axis), deg"}>
+              {err != null && isFinite(err) ? `${err >= 0 ? "+" : ""}${err.toFixed(1)}${kind === "rate" ? "°/s" : "°"}` : "—"}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** phase 7: Camera tab: take a small / large picture with the current camera frame, capture and
+ *  processing progress, on-board storage. */
+function TakePicture() {
+  useVersion();
+  const [msg, setMsg] = useState<string | null>(null);
+  const shoot = async (kind: "small" | "large") => {
+    const frame = grabFrame(kind === "large" ? 1280 : 480);
+    try {
+      const r = await rest<{ id: string | number }>("POST", "/api/ops/command",
+        { command: "take_image", args: { kind, frame }, exec_met: null, via: "direct" });
+      setMsg(`${kind} picture: command #${r.id}`);
+    } catch {
+      try {   // older sequencer without kind / frame
+        const r = await rest<{ id: string | number }>("POST", "/api/ops/command",
+          { command: "take_image", args: { product: kind === "large" ? "hq" : "thumb", count: 1 }, exec_met: null, via: "direct" });
+        setMsg(`${kind} picture: command #${r.id} (frame not stored: backend without image store)`);
+      } catch (e) { setMsg(`failed: ${(e as Error).message}`); }
+    }
+    setTimeout(() => setMsg(null), 6000);
+  };
+  const cap = tm1("ops.capturing") > 0.5, zip = tm1("ops.compressing") > 0.5;
+  const sto = (store.ops as unknown as { storage?: { capacity_kb: number; used_kb: number } } | null)?.storage;
+  const usedMB = sto ? sto.used_kb / 1000 : NaN, capMB = sto ? sto.capacity_kb / 1000 : 125;
+  // latest image record state (stored on board / downlinking / on ground)
+  const [last, setLast] = useState<{ state: string; kind: string } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => rest<{ state: string; kind: string }[]>("GET", "/api/images").then((r) => alive && setLast(r.length ? r[r.length - 1] : null)).catch(() => {});
+    poll();
+    const t = setInterval(poll, 1500);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  const STATE: Record<string, string> = { queued: "queued", capturing: "◉ capturing (1 s)…", compressing: "⧗ processing (20 s, full CPU)…",
+    stored: "▣ stored on board", downlinking: "⇣ downlinking", on_ground: "✓ on the ground", failed: "✕ failed" };
+  const status = cap ? "◉ capturing (1 s)…" : zip ? "⧗ processing (20 s, full CPU)…" : msg ?? (last ? `last ${last.kind}: ${STATE[last.state] ?? last.state}` : "");
+  return (
+    <>
+      {status && <span className="vt-note">{status}</span>}
+      {isFinite(usedMB) && (
+        <span className="store-bar" title="On-board storage used / capacity">
+          <span style={{ width: `${Math.min(100, (usedMB / capMB) * 100)}%` }} /><i>{usedMB.toFixed(2)} / {capMB.toFixed(0)} MB</i>
+        </span>
+      )}
+      <button className="chip take-pic" disabled={cap || zip} onClick={() => shoot("small")} title="Take a small picture (current camera view)">◉ SMALL</button>
+      <button className="chip take-pic" disabled={cap || zip} onClick={() => shoot("large")} title="Take a large picture (current camera view)">◉ LARGE</button>
+    </>
+  );
+}
+
+/** phase 6: compact status box for the part under the pointer in the Satellite view. */
+function HoverBox({ id, x, y }: { id: string; x: number; y: number }) {
+  const ent = store.entities.get(id);
+  if (!ent) return null;
+  const st = entityStatus(id);
+  const ss = subsystemStates().find((s) => s.id === id);
+  const tch = [...store.channels.values()].find((c) => c.id.startsWith("thermal.t.") && c.entity === id);
+  const T = st?.temp ? tm1(st.temp) : tch ? tm1(tch.id) : NaN;
+  return (
+    <div className="hoverbox" style={{ left: x + 16, top: y + 8 }}>
+      <div className="hb-name">{ent.name}</div>
+      {isFinite(T) && <div><span>Temp</span><b className="num">{(T - 273.15).toFixed(1)} °C</b></div>}
+      {st && <div><span>Power</span><b className={"num " + (st.power > 5e-4 ? "pos" : st.power < -5e-4 ? "neg" : "")}>{st.power > 5e-4 ? "+" : ""}{fmtNum(st.power * 1000)} mW</b></div>}
+      {st && <div><span>State</span><b>{st.state}{st.aux ? ` · ${st.aux}` : ""}</b></div>}
+      {ss && <div><span>Now</span><b>{ss.text}</b></div>}
+      {ss?.alarm ? <div><span>Alarm</span><b className={ss.alarm === 2 ? "neg" : "lv-amber"}>{ss.alarm === 2 ? "outside limits" : "near limit"}</b></div> : null}
+    </div>
+  );
+}

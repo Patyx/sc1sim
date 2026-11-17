@@ -1,0 +1,339 @@
+// Single client-side store + WebSocket connection.
+// Panels subscribe with useStore(selector); the 3D viewer reads `store` directly
+// in its render loop (no React re-render per frame).
+import { useSyncExternalStore } from "react";
+import type { Channel, Entity, OpsState, Param, ParamValue, SchemaMsg, ServerMsg, SimEvent, SlowMsg, StateMsg } from "./types";
+
+const HISTORY = 20000; // state frames kept for the strip chart (float32 per channel)
+
+export type Page = "live" | "params" | "research" | "adcs" | "report" | "calibration";
+
+/** User settings (Settings menu), persisted in localStorage. */
+export interface Settings {
+  uiScale: number; // 0.7 .. 1.6
+  telemetryFirst: boolean; // inspector order
+  smooth: boolean; // interpolate / extrapolate motion between snapshots
+  showHud: boolean; // HUD boxes in the 3D views
+  leftW: number; rightW: number; bottomH: number; // px
+  showLeft: boolean; showRight: boolean; showBottom: boolean;
+  rateFull: number; // deg/s shown as a half-circle rotation arc
+  linkFx: boolean; // animated data flow on the radio link
+  realistic: boolean; // phase 5: realistic Earth textures (orbit, satellite, camera views)
+  clouds: boolean; // cloud layer in the realistic look
+  // phase 7 graphics
+  ambient: number; earthshine: number; moon: boolean; atmosphere: boolean; stars: boolean; texRes: number; stateIcons: boolean;
+  sunshine: number; manualRate: number; // phase 8: sunlight strength, manual rate command deg/s
+  satStable: boolean; // phase 6: satellite view camera fixed in the orbit frame (satellite rotates)
+  barOpacity: number; // phase 5: 0 = opaque bars; 0.2 / 0.5 / 0.7 = translucent bars over a full-size viewport
+}
+export const DEFAULT_SETTINGS: Settings = {
+  uiScale: 1, telemetryFirst: true, smooth: true, showHud: true,
+  leftW: 270, rightW: 350, bottomH: 230, showLeft: true, showRight: true, showBottom: true,
+  rateFull: 5, linkFx: true, realistic: false, clouds: true, barOpacity: 0, satStable: false, sunshine: 1, manualRate: 2,
+  ambient: 1, earthshine: 1, moon: true, atmosphere: true, stars: true, texRes: 8192, stateIcons: true,
+};
+export type Overlay = "none" | "temp" | "power" | "illum" | "heat";
+const LS = "sc1.ui.";
+function saved<T>(k: string, d: T): T {
+  try {
+    const v = localStorage.getItem(LS + k);
+    return v === null ? d : (JSON.parse(v) as T);
+  } catch {
+    return d;
+  }
+}
+function save(k: string, v: unknown) {
+  try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch { /* ignore */ }
+}
+
+export interface Store {
+  connected: boolean;
+  schema: SchemaMsg | null;
+  entities: Map<string, Entity>;
+  params: Map<string, Param>;
+  channels: Map<string, Channel>;
+  state: StateMsg | null;
+  slow: SlowMsg | null;
+  events: SimEvent[];
+  selected: string;
+  hovered: string | null;
+  truthView: boolean; // cosmetic for now: dims truth-only channels when false
+  chartChannels: string[]; // "<channel id>" or "<channel id>[k]"
+  naming: "id" | "name"; // global toggle: variable ids or natural-language names
+  page: Page;
+  overlay: Overlay; // satellite view colouring
+  xray: boolean; // satellite view: semi-transparent shell, internal blocks visible
+  fieldLines: boolean; // magnetic field lines in orbit + satellite view
+  bottomTall: boolean; // enlarged bottom bar
+  settings: Settings;
+  selHighlight: boolean; // phase 8
+  quit: boolean; // phase 8: simulator stopped
+  menuOpen: boolean; // phase 7 start menu
+  skipping: string | null; // phase 7: time skip in progress (text)
+  view: string; // phase 6: active centre view (orbit | satellite | ground | camera)
+  tempAbsolute: boolean; // temperature overlay: colour by each part's limits instead of current min..max
+  recvAt: number; // performance.now() when the last state arrived
+  ops: OpsState | null; // sequencer state (null = not available)
+  opsAvailable: boolean | null; // null = unknown yet
+  version: number; // bumps on every change
+  history: { met: Float64Array; t: Float64Array; v: Float32Array[]; len: number; head: number; width: number };
+}
+
+export const store: Store = {
+  connected: false,
+  schema: null,
+  entities: new Map(),
+  params: new Map(),
+  channels: new Map(),
+  state: null,
+  slow: null,
+  events: [],
+  selected: "sc",
+  hovered: null,
+  truthView: true,
+  chartChannels: saved("chart", ["eps.soc", "thermal.t.battery", "eps.p_net"]),
+  naming: saved("naming", "id"),
+  page: "live",
+  overlay: "none",
+  xray: false,
+  fieldLines: false,
+  bottomTall: saved("bottomTall", false),
+  settings: { ...DEFAULT_SETTINGS, ...saved<Partial<Settings>>("settings", {}) },
+  tempAbsolute: false,
+  view: "orbit",
+  menuOpen: true,
+  selHighlight: true,
+  quit: false,
+  skipping: null,
+  recvAt: 0,
+  ops: null,
+  opsAvailable: null,
+  version: 0,
+  history: { met: new Float64Array(HISTORY), t: new Float64Array(HISTORY), v: [], len: 0, head: 0, width: 0 },
+};
+
+const listeners = new Set<() => void>();
+let pending = false;
+function emit() {
+  store.version++;
+  if (pending) return;
+  pending = true;
+  // coalesce bursts of messages into one React notification per frame
+  requestAnimationFrame(() => {
+    pending = false;
+    listeners.forEach((l) => l());
+  });
+}
+
+export function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function useStore<T>(sel: (s: Store) => T): T {
+  return useSyncExternalStore(subscribe, () => sel(store));
+}
+/** Re-render on every store change; read store directly afterwards. */
+export function useVersion(): number {
+  return useSyncExternalStore(subscribe, () => store.version);
+}
+
+// ---------------------------------------------------------------- actions
+export function select(id: string) {
+  store.selected = id;
+  store.selHighlight = true;
+  emit();
+}
+/** phase 8: click on empty space: drop the 3D highlight, keep the inspector selection */
+export function clearHighlight() {
+  if (!store.selHighlight) return;
+  store.selHighlight = false;
+  emit();
+}
+export function setHovered(id: string | null) {
+  if (store.hovered !== id) {
+    store.hovered = id;
+    emit();
+  }
+}
+export function setTruthView(v: boolean) {
+  store.truthView = v;
+  emit();
+}
+export function setChartChannels(ids: string[]) {
+  store.chartChannels = ids;
+  save("chart", ids);
+  emit();
+}
+export function setUi(patch: Partial<Pick<Store, "naming" | "page" | "overlay" | "xray" | "fieldLines" | "bottomTall" | "view" | "menuOpen" | "skipping" | "quit">>) {
+  Object.assign(store, patch);
+  if (patch.naming) save("naming", patch.naming);
+  if (patch.bottomTall !== undefined) save("bottomTall", patch.bottomTall);
+  emit();
+}
+export function setSettings(patch: Partial<Settings>) {
+  store.settings = { ...store.settings, ...patch };
+  save("settings", store.settings);
+  emit();
+}
+export function setTempAbsolute(v: boolean) {
+  store.tempAbsolute = v;
+  emit();
+}
+export function setOps(o: OpsState | null, available: boolean) {
+  store.ops = o;
+  store.opsAvailable = available;
+  emit();
+}
+/** Parameter value (SI) or a default. */
+export function pv<T = number>(id: string, d: T): T {
+  const p = store.params.get(id);
+  return p ? (p.value as unknown as T) : d;
+}
+
+// ---------------------------------------------------------------- telemetry access
+export function tm(id: string): number[] | null {
+  const ch = store.channels.get(id);
+  const st = store.state;
+  if (!ch || !st) return null;
+  const out: number[] = [];
+  for (let k = 0; k < ch.size; k++) out.push((st.v[ch.offset + k] as number) ?? NaN);
+  return out;
+}
+export function tm1(id: string): number {
+  const v = tm(id);
+  return v ? v[0] : NaN;
+}
+
+// ---------------------------------------------------------------- connection
+let ws: WebSocket | null = null;
+let reqId = 0;
+const waiting = new Map<number, (m: { ok: boolean; result?: unknown; error?: string }) => void>();
+
+function wsUrl() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${location.host}/ws`;
+}
+
+export function connect() {
+  ws = new WebSocket(wsUrl());
+  ws.onopen = () => {
+    store.connected = true;
+    emit();
+  };
+  ws.onclose = () => {
+    store.connected = false;
+    emit();
+    if (!store.quit) setTimeout(connect, 1000);
+  };
+  ws.onmessage = (ev) => handle(JSON.parse(ev.data) as ServerMsg);
+}
+
+function send(msg: Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  return new Promise((resolve) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      resolve({ ok: false, error: "not connected" });
+      return;
+    }
+    const req = ++reqId;
+    waiting.set(req, resolve);
+    ws.send(JSON.stringify({ ...msg, req }));
+  });
+}
+
+export const api = {
+  setParam: (id: string, value: ParamValue) => send({ type: "set_param", id, value }),
+  control: (c: { paused?: boolean; warp?: number }) => send({ type: "control", ...c }),
+  restart: (overrides: Record<string, ParamValue> = {}) => send({ type: "restart", overrides }),
+};
+
+function handle(m: ServerMsg) {
+  switch (m.type) {
+    case "schema": {
+      store.schema = m;
+      store.entities = new Map(m.entities.map((e) => [e.id, e]));
+      store.params = new Map(m.params.map((p) => [p.id, p]));
+      store.channels = new Map(m.channels.map((c) => [c.id, c]));
+      const h = store.history;
+      h.width = m.tm_length;
+      h.v = [];
+      for (let i = 0; i < m.tm_length; i++) h.v.push(new Float32Array(HISTORY));
+      h.len = 0;
+      h.head = 0;
+      break;
+    }
+    case "state": {
+      const prev = store.state;
+      if (prev && prev.mission_id !== m.mission_id) {
+        store.history.len = 0;
+        store.events = [];
+      }
+      if (prev?.skipping && !m.skipping) store.skipping = null;
+      store.state = m;
+      store.recvAt = performance.now();
+      record(m);
+      break;
+    }
+    case "slow":
+      store.slow = m;
+      if (m.ops !== undefined) {
+        store.ops = m.ops ?? null;
+        store.opsAvailable = !!m.ops;
+      }
+      break;
+    case "events":
+      store.events = store.events.concat(m.events).slice(-2000);
+      break;
+    case "params":
+      for (const p of m.params) store.params.set(p.id, p);
+      store.params = new Map(store.params); // new identity for selectors
+      break;
+    case "ack": {
+      const cb = waiting.get(m.req);
+      waiting.delete(m.req);
+      cb?.(m);
+      break;
+    }
+  }
+  emit();
+}
+
+function record(m: StateMsg) {
+  const h = store.history;
+  if (h.width !== m.v.length) return;
+  const last = h.len ? h.met[(h.head - 1 + HISTORY) % HISTORY] : -Infinity;
+  if (m.met === last) return; // paused: nothing new
+  if (m.met < last) h.len = 0; // restart
+  h.met[h.head] = m.met;
+  h.t[h.head] = m.t;
+  for (let i = 0; i < h.width; i++) h.v[i][h.head] = (m.v[i] as number) ?? NaN;
+  h.head = (h.head + 1) % HISTORY;
+  h.len = Math.min(h.len + 1, HISTORY);
+}
+export const HISTORY_SIZE = HISTORY;
+
+/** Iterate the history ring in time order: cb(j, met) with ring index j. */
+export function historyEach(cb: (j: number, met: number) => void, fromMet = -Infinity) {
+  const h = store.history;
+  for (let i = 0; i < h.len; i++) {
+    const j = (h.head - h.len + i + HISTORY) % HISTORY;
+    if (h.met[j] >= fromMet) cb(j, h.met[j]);
+  }
+}
+
+// ---------------------------------------------------------------- REST helper
+export async function rest<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
+  const r = await fetch(url, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) {
+    let msg = `${r.status}`;
+    try { msg = (await r.json()).detail ?? msg; } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  // phase 7: the static catch-all answers unknown /api paths with index.html: treat as absent
+  if (!(r.headers.get("content-type") ?? "").includes("json")) throw new Error("404");
+  return (await r.json()) as T;
+}

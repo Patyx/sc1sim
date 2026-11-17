@@ -1,0 +1,19 @@
+node_modules/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# research run outputs (Phase 3)
+runs/
+
+# realistic Earth textures (user supplies them in assets/; phase 5)
+assets/Daylight_topo_10800x5400.jpg
+assets/BlackMarble_3600x1800.jpg
+assets/cloud_combined_2048x1024.jpg
+assets/Front texture.JPG
+
+# phase 7 ops: sessions and calibration data
+saves/
+calibration/

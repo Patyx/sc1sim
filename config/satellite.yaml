@@ -1,0 +1,585 @@
+# SpaceCoffee-1 (PocketQube 1P) - spacecraft configuration.
+#
+# Layout rules (the loader relies on them):
+#  * entity ids at 2-space indent under `entities:`, params at 6-space indent,
+#    ONE LINE per parameter: {value, unit, min, max, desc, [group], [options], [restart], [type]}
+#  * values / min / max are in the DISPLAY unit written here; stored internally in SI
+#  * a trailing `# ASSUMED` comment marks a placeholder value (shown in the UI)
+#  * stages = number of 10%-loss conversion stages between battery and load
+#
+# Body axes: Z+ front (camera, logos, radio inside), Z- back (VAT), Y+ top,
+# Y- bottom (rail mount plate), X+/X- sides with deployable wings. Dipole along X.
+
+entities:
+  sc:
+    name: SpaceCoffee-1
+    kind: spacecraft
+    group: mass
+    desc: PocketQube 1P student nanosatellite, Politechnika Slaska, Gliwice
+    params:
+      mass: {value: 0.250, unit: kg, min: 0.05, max: 0.5, desc: "Total mass (constant)"}
+      body_size: {value: [55, 55, 55], unit: mm, min: 40, max: 70, group: geometry, desc: "Body cube edge lengths X, Y, Z (nominal 1P is 50 mm; real body slightly larger)"}
+      com: {value: [0, 0, 0], unit: mm, min: -20, max: 20, desc: "Centre of mass in body frame (origin = cube centre)"}
+      inertia_stowed: {value: [1.2604e-4, 0, 0, 0, 1.2604e-4, 0, 0, 0, 1.2604e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings stowed, row-major 3x3 (uniform cube m*s^2/6)"}
+      inertia_deployed: {value: [1.633e-4, 0, 0, 0, 1.474e-4, 0, 0, 0, 1.847e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings deployed, row-major 3x3 (two 10 g wings moved as point masses)"} # ASSUMED
+      deploy_timer: {value: 30, unit: min, min: 0, max: 120, group: deploy, desc: "Deployment timer after ejection (antenna, wings)"}
+      deployed: {value: true, group: deploy, desc: "Wings and antenna deployed (a later sequencer will drive this; editable live)"}
+      t_init: {value: 20, unit: degC, min: -40, max: 60, group: thermal, desc: "Initial temperature of all nodes at ejection"} # ASSUMED
+
+  faces:
+    name: Faces
+    kind: group
+    parent: sc
+  face.zp:
+    name: Z+ front
+    kind: face
+    parent: faces
+    group: solar
+    desc: No solar cells. Camera lens cutout, logos. Radio mounted on the inside.
+    params:
+      cells: {value: 0, unit: "-", min: 0, max: 0, desc: "Number of solar cells"}
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask, logos)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask, logos)"} # ASSUMED
+      mass: {value: 8, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      g_frame: {value: 0.1, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance to the internal frame"} # ASSUMED
+  face.zm:
+    name: Z- back
+    kind: face
+    parent: faces
+    group: solar
+    desc: 8 cells in parallel; vacuum arc thruster in the middle.
+    params:
+      enabled: {value: true, desc: "Panel connected to its MPPT (off = no electrical output)"}
+      cells: {value: 8, unit: "-", min: 0, max: 16, desc: "Cells in parallel"}
+      cell_area: {value: 1408, unit: mm^2, min: 0, max: 3025, desc: "Total cell area"}
+      mppt: {value: mppt.zm, type: str, desc: "MPPT this panel feeds"}
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      mass: {value: 10, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      g_frame: {value: 0.1, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance to the internal frame"} # ASSUMED
+  face.yp:
+    name: Y+ top
+    kind: face
+    parent: faces
+    group: solar
+    params:
+      enabled: {value: true, desc: "Panel connected to its MPPT (off = no electrical output)"}
+      cells: {value: 2, unit: "-", min: 0, max: 16, desc: "Cells in parallel"}
+      cell_area: {value: 2000, unit: mm^2, min: 0, max: 3025, desc: "Total cell area"}
+      mppt: {value: mppt.yp, type: str, desc: "MPPT this panel feeds (own MPPT)"} # ASSUMED
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      mass: {value: 10, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      g_frame: {value: 0.1, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance to the internal frame"} # ASSUMED
+  face.ym:
+    name: Y- bottom plate
+    kind: face
+    parent: faces
+    group: solar
+    desc: Rail mount plate, larger than the body.
+    params:
+      enabled: {value: true, desc: "Panel connected to its MPPT (off = no electrical output)"}
+      cells: {value: 9, unit: "-", min: 0, max: 16, desc: "Cells in parallel"}
+      cell_area: {value: 1584, unit: mm^2, min: 0, max: 3712, desc: "Total cell area"}
+      plate_x: {value: 58, unit: mm, min: 50, max: 80, group: geometry, desc: "Bottom plate size along X"}
+      plate_z: {value: 64, unit: mm, min: 50, max: 80, group: geometry, desc: "Bottom plate size along Z"}
+      plate_t: {value: 1.6, unit: mm, min: 0.5, max: 5, group: geometry, desc: "Bottom plate thickness"} # ASSUMED
+      mppt: {value: mppt.ym, type: str, desc: "MPPT this panel feeds"}
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.6, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (anodised aluminium rail plate)"} # ASSUMED
+      eps_finish: {value: 0.8, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (anodised aluminium rail plate)"} # ASSUMED
+      mass: {value: 16, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      g_frame: {value: 0.3, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance to the internal frame"} # ASSUMED
+  face.xp:
+    name: X+ right side
+    kind: face
+    parent: faces
+    group: solar
+    params:
+      enabled: {value: true, desc: "Panel connected to its MPPT (off = no electrical output)"}
+      cells: {value: 2, unit: "-", min: 0, max: 16, desc: "Cells in parallel"}
+      cell_area: {value: 2000, unit: mm^2, min: 0, max: 3025, desc: "Total cell area"}
+      mppt: {value: mppt.xp, type: str, desc: "MPPT (shared with wing.xp, wired in parallel)"}
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      mass: {value: 10, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      g_frame: {value: 0.1, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance to the internal frame"} # ASSUMED
+  face.xm:
+    name: X- left side
+    kind: face
+    parent: faces
+    group: solar
+    params:
+      enabled: {value: true, desc: "Panel connected to its MPPT (off = no electrical output)"}
+      cells: {value: 2, unit: "-", min: 0, max: 16, desc: "Cells in parallel"}
+      cell_area: {value: 2000, unit: mm^2, min: 0, max: 3025, desc: "Total cell area"}
+      mppt: {value: mppt.xm, type: str, desc: "MPPT (shared with wing.xm, wired in parallel)"}
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask)"} # ASSUMED
+      mass: {value: 10, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      g_frame: {value: 0.1, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance to the internal frame"} # ASSUMED
+
+  wings:
+    name: Wings
+    kind: group
+    parent: sc
+  wing.xp:
+    name: Wing X+
+    kind: wing
+    parent: wings
+    group: solar
+    desc: Hinged at the top edge of the X+ face, opens outward and upward. Two-sided solar, thermally mostly decoupled.
+    params:
+      enabled: {value: true, desc: "Wing cells connected to the MPPT (off = no electrical output)"}
+      hinge_len: {value: 50, unit: mm, min: 20, max: 60, group: geometry, desc: "Wing size along the hinge (Z)"} # ASSUMED
+      span: {value: 45, unit: mm, min: 20, max: 60, group: geometry, desc: "Wing size away from the hinge"} # ASSUMED
+      deploy_angle: {value: 135, unit: deg, min: 0, max: 180, group: geometry, desc: "Angle between wing and side plate when deployed (0 = stowed)"}
+      cell_area_outer: {value: 2000, unit: mm^2, min: 0, max: 3600, desc: "Cell area, side facing outward when stowed"} # ASSUMED
+      cell_area_inner: {value: 2000, unit: mm^2, min: 0, max: 3600, desc: "Cell area, side facing the body when stowed"} # ASSUMED
+      mppt: {value: mppt.xp, type: str, desc: "MPPT (parallel with face.xp)"}
+      thermal_link: {value: 0.01, unit: W/K, min: 0, max: 1, group: thermal, desc: "Conductance wing to body (mostly decoupled)"} # ASSUMED
+      burn_power: {value: 1000, unit: mW, min: 0, max: 3000, group: deploy, desc: "Burn resistor power"} # ASSUMED
+      burn_stages: {value: 0, unit: "-", min: 0, max: 3, group: deploy, desc: "Conversion stages"} # ASSUMED
+      burn_time: {value: 2, unit: s, min: 0.1, max: 30, group: deploy, desc: "Burn duration per attempt"} # ASSUMED
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask, both sides)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask, both sides)"} # ASSUMED
+      mass: {value: 10, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      burn_on: {value: false, group: deploy, desc: "Burn resistor energised (a later sequencer drives this)"}
+  wing.xm:
+    name: Wing X-
+    kind: wing
+    parent: wings
+    group: solar
+    desc: Hinged at the top edge of the X- face, opens outward and upward. Two-sided solar, thermally mostly decoupled.
+    params:
+      enabled: {value: true, desc: "Wing cells connected to the MPPT (off = no electrical output)"}
+      hinge_len: {value: 50, unit: mm, min: 20, max: 60, group: geometry, desc: "Wing size along the hinge (Z)"} # ASSUMED
+      span: {value: 45, unit: mm, min: 20, max: 60, group: geometry, desc: "Wing size away from the hinge"} # ASSUMED
+      deploy_angle: {value: 135, unit: deg, min: 0, max: 180, group: geometry, desc: "Angle between wing and side plate when deployed (0 = stowed)"}
+      cell_area_outer: {value: 2000, unit: mm^2, min: 0, max: 3600, desc: "Cell area, side facing outward when stowed"} # ASSUMED
+      cell_area_inner: {value: 2000, unit: mm^2, min: 0, max: 3600, desc: "Cell area, side facing the body when stowed"} # ASSUMED
+      mppt: {value: mppt.xm, type: str, desc: "MPPT (parallel with face.xm)"}
+      thermal_link: {value: 0.01, unit: W/K, min: 0, max: 1, group: thermal, desc: "Conductance wing to body (mostly decoupled)"} # ASSUMED
+      burn_power: {value: 1000, unit: mW, min: 0, max: 3000, group: deploy, desc: "Burn resistor power"} # ASSUMED
+      burn_stages: {value: 0, unit: "-", min: 0, max: 3, group: deploy, desc: "Conversion stages"} # ASSUMED
+      burn_time: {value: 2, unit: s, min: 0.1, max: 30, group: deploy, desc: "Burn duration per attempt"} # ASSUMED
+      alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
+      eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
+      alpha_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the area not covered by cells (PCB solder mask, both sides)"} # ASSUMED
+      eps_finish: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the area not covered by cells (PCB solder mask, both sides)"} # ASSUMED
+      mass: {value: 10, unit: g, min: 0.5, max: 100, group: thermal, desc: "Thermal node mass"} # ASSUMED
+      cp: {value: 900, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Specific heat"} # ASSUMED
+      burn_on: {value: false, group: deploy, desc: "Burn resistor energised (a later sequencer drives this)"}
+
+  antenna:
+    name: Tape dipole
+    kind: antenna
+    parent: sc
+    group: rf
+    desc: Tape dipole along X on the front (Z+) face, just above the camera.
+    params:
+      element_len: {value: 162, unit: mm, min: 50, max: 400, group: geometry, desc: "Length of each of the two elements"}
+      tape_width: {value: 8, unit: mm, min: 1, max: 20, group: geometry, desc: "Tape width (user: 8 mm)"}
+      mount_y: {value: -6, unit: mm, min: -27, max: 27, group: geometry, desc: "Feed point height on Z+ face (Y); the tape sits just above the camera, which is low on the face"} # ASSUMED
+      gain: {value: 2.15, unit: dBi, min: -10, max: 6, desc: "Peak gain"} # ASSUMED
+      burn_power: {value: 1000, unit: mW, min: 0, max: 3000, group: deploy, desc: "Burn resistor power"}
+      burn_stages: {value: 0, unit: "-", min: 0, max: 3, group: deploy, desc: "Conversion stages"}
+      burn_time: {value: 2, unit: s, min: 0.1, max: 30, group: deploy, desc: "Burn duration per attempt"}
+      burn_on: {value: false, group: deploy, desc: "Burn resistor energised (a later sequencer drives this)"}
+      burn_retries: {value: 10, unit: "-", min: 0, max: 20, group: deploy, desc: "Maximum retries"}
+      null_floor: {value: -20, unit: dBi, min: -60, max: 0, desc: "Gain floor in the pattern nulls along X (body, wings and feed fill the nulls)"} # ASSUMED
+      stowed_loss: {value: 20, unit: dB, min: 0, max: 60, desc: "Extra loss while the antenna is wrapped (sc.deployed false); no pattern then"} # ASSUMED
+      # phase 4: tape antenna thermal node (mass = 2 x element_len x tape_width x thickness x density)
+      thickness: {value: 0.5, unit: mm, min: 0.05, max: 3, group: thermal, desc: "Tape thickness (stainless steel)"}
+      density: {value: 7900, unit: kg/m^3, min: 1000, max: 20000, group: thermal, desc: "Tape material density (stainless steel)"}
+      cp: {value: 500, unit: J/kg/K, min: 100, max: 3000, group: thermal, desc: "Tape specific heat (stainless steel)"} # ASSUMED
+      alpha: {value: 0.45, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the tape"} # ASSUMED
+      eps: {value: 0.15, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the tape"} # ASSUMED
+      g_face: {value: 0.005, unit: W/K, min: 0, max: 10, group: thermal, desc: "Conductance tape to the Z+ face (weak: feed clamp)"} # ASSUMED
+
+  subsystems:
+    name: Subsystems
+    kind: group
+    parent: sc
+  obc:
+    name: OBC (ESP32-P4)
+    kind: subsystem
+    parent: subsystems
+    group: power
+    params:
+      p_active: {value: 300, unit: mW, min: 0, max: 2000, desc: "Active, full clock"}
+      p_active_stages: {value: 2, unit: "-", min: 0, max: 3, desc: "Conversion stages"}
+      p_reduced: {value: 140, unit: mW, min: 0, max: 2000, desc: "Reduced clock"}
+      p_reduced_stages: {value: 2, unit: "-", min: 0, max: 3, desc: "Conversion stages"}
+      p_sleep: {value: 35, unit: mW, min: 0, max: 500, desc: "Light sleep"}
+      p_sleep_stages: {value: 2, unit: "-", min: 0, max: 3, desc: "Conversion stages"}
+      mode: {value: light-sleep, options: [full, reduced, light-sleep], desc: "Computer power state (a later sequencer drives this)"}
+      reduced_duty: {value: 10, unit: "%", min: 0, max: 100, desc: "In light sleep: fraction of time spent awake at reduced clock"} # ASSUMED
+  eps:
+    name: EPS
+    kind: subsystem
+    parent: subsystems
+    group: power
+    params:
+      cell_eff: {value: 25, unit: "%", min: 1, max: 40, desc: "Solar cell efficiency"} # ASSUMED
+      conv_eff: {value: 90, unit: "%", min: 50, max: 100, desc: "Efficiency of each conversion point (project rule: 10% loss)"}
+      p_housekeeping: {value: 17, unit: mW, min: 0, max: 200, desc: "Always-on housekeeping"}
+      p_housekeeping_stages: {value: 0, unit: "-", min: 0, max: 3, desc: "Conversion stages"}
+      cell_eff_tcoef: {value: -0.0025, unit: 1/K, min: -0.02, max: 0, desc: "Relative change of cell efficiency per K above cell_t_ref"} # ASSUMED
+      cell_t_ref: {value: 25, unit: degC, min: -50, max: 100, desc: "Temperature at which cell_eff applies"} # ASSUMED
+      mppt_min_input: {value: 5, unit: mW, min: 0, max: 200, desc: "MPPT start-up minimum: an MPPT whose cell input is below this delivers nothing (its cells give 0)"} # ASSUMED
+      adcs_stages: {value: 1, unit: "-", min: 0, max: 3, desc: "Conversion stages for adcs.p_demand"}
+      comms_stages: {value: 0, unit: "-", min: 0, max: 3, desc: "Conversion stages for comms.p_demand"}
+      loss_node: {value: frame, options: [frame, obc, battery, zp, zm, yp, ym, xp, xm], group: thermal, desc: "Thermal node heated by MPPT and converter losses (and housekeeping, ADCS)"} # ASSUMED
+  mppt.zm:
+    name: MPPT Z-
+    kind: mppt
+    parent: eps
+    group: power
+    params:
+      efficiency: {value: 90, unit: "%", min: 50, max: 100, desc: "Conversion efficiency"}
+  mppt.ym:
+    name: MPPT Y-
+    kind: mppt
+    parent: eps
+    group: power
+    params:
+      efficiency: {value: 90, unit: "%", min: 50, max: 100, desc: "Conversion efficiency"}
+  mppt.yp:
+    name: MPPT Y+
+    kind: mppt
+    parent: eps
+    group: power
+    params:
+      efficiency: {value: 90, unit: "%", min: 50, max: 100, desc: "Conversion efficiency"} # ASSUMED
+  mppt.xp:
+    name: MPPT X+ (face + wing)
+    kind: mppt
+    parent: eps
+    group: power
+    params:
+      efficiency: {value: 90, unit: "%", min: 50, max: 100, desc: "Conversion efficiency"}
+  mppt.xm:
+    name: MPPT X- (face + wing)
+    kind: mppt
+    parent: eps
+    group: power
+    params:
+      efficiency: {value: 90, unit: "%", min: 50, max: 100, desc: "Conversion efficiency"}
+  battery:
+    name: Battery
+    kind: subsystem
+    parent: subsystems
+    group: power
+    desc: Li-ion 18350, 1600 mAh, 3.7 V nominal (5.92 Wh), wrapped in MLI.
+    params:
+      capacity: {value: 1600, unit: mAh, min: 100, max: 5000, desc: "Rated capacity"}
+      v_nom: {value: 3.7, unit: V, min: 2.5, max: 4.2, desc: "Nominal voltage"}
+      soc_init: {value: 80, unit: "%", min: 0, max: 100, desc: "State of charge at ejection"} # ASSUMED
+      mli: {value: true, group: thermal, desc: "Wrapped in multi-layer insulation"}
+      heater_power: {value: 500, unit: mW, min: 0, max: 2000, group: thermal, desc: "Heater power"}
+      heater_stages: {value: 0, unit: "-", min: 0, max: 3, group: thermal, desc: "Conversion stages"}
+      heater_setpoint: {value: 3.5, unit: degC, min: -20, max: 30, group: thermal, desc: "Thermostat setpoint"}
+      heater_hyst: {value: 1.0, unit: K, min: 0.1, max: 10, group: thermal, desc: "Thermostat hysteresis: on below setpoint, off above setpoint + hysteresis"} # ASSUMED
+      heater_enabled: {value: true, group: thermal, desc: "Thermostat enabled"}
+      heater_mode: {value: auto, options: [auto, "on", "off"], group: thermal, desc: "Heater manual override: auto = thermostat, on = always on, off = always off"}
+      charge_eff: {value: 100, unit: "%", min: 50, max: 100, desc: "Charge efficiency (energy stored / energy in)"} # ASSUMED
+      discharge_eff: {value: 100, unit: "%", min: 50, max: 100, desc: "Discharge efficiency (energy out / energy removed)"} # ASSUMED
+      p_charge_max: {value: 3000, unit: mW, min: 100, max: 10000, desc: "Maximum charge power accepted"} # ASSUMED
+      soc_max: {value: 100, unit: "%", min: 50, max: 100, desc: "Charge stops at this state of charge; surplus solar stays on the panels as heat"}
+      charge_min_temp: {value: 0, unit: degC, min: -20, max: 20, desc: "Charging inhibited below this battery temperature"}
+      soc_cutoff: {value: 5, unit: "%", min: 0, max: 50, desc: "Low-charge cutoff: all loads disconnected below this"} # ASSUMED
+      soc_reconnect: {value: 15, unit: "%", min: 0, max: 80, desc: "Loads reconnect above this after a cutoff"} # ASSUMED
+      self_discharge: {value: 2, unit: "%", min: 0, max: 20, desc: "Self-discharge per 30 days (of the stored energy)"} # ASSUMED
+      ocv_curve: {value: [3.00, 3.45, 3.55, 3.62, 3.68, 3.74, 3.80, 3.88, 3.96, 4.06, 4.20], unit: V, min: 2.5, max: 4.3, desc: "Open-circuit voltage at SOC 0, 10, ..., 100 % (display only)"} # ASSUMED
+  radio:
+    name: Radio (LoRa)
+    kind: subsystem
+    parent: subsystems
+    group: rf
+    desc: Module 26 x 16 x 3 mm soldered to the inside of the Z+ face.
+    params:
+      size: {value: [26, 16, 3], unit: mm, min: 1, max: 60, group: geometry, desc: "Radio module size X, Y, Z (model only)"}
+      freq: {value: 435, unit: MHz, min: 430, max: 440, desc: "Carrier frequency"}
+      bw: {value: 125, unit: kHz, min: 7.8, max: 500, desc: "LoRa bandwidth"}
+      sf: {value: 10, unit: "-", min: 7, max: 12, desc: "Initial spreading factor"}
+      sf_fast: {value: 7, unit: "-", min: 7, max: 12, desc: "Spreading factor when SNR allows"}
+      tx_power: {value: 30, unit: dBm, min: 0, max: 33, desc: "Transmit power"}
+      p_tx: {value: 4000, unit: mW, min: 0, max: 8000, group: power, desc: "Load while transmitting at 30 dBm"}
+      p_tx_stages: {value: 0, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
+      p_rx: {value: 40, unit: mW, min: 0, max: 500, group: power, desc: "Load while receiving"}
+      p_rx_stages: {value: 0, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
+      p_sleep: {value: 0, unit: mW, min: 0, max: 100, group: power, desc: "Load while asleep"}
+      pa_eff: {value: 30, unit: "%", min: 5, max: 80, group: power, desc: "PA efficiency; TX load = p_tx - 1 W/pa_eff + P_rf/pa_eff (anchored at p_tx for 30 dBm)"} # ASSUMED
+      mode: {value: downlink, options: ["off", beacon, downlink], group: ops, desc: "off: sleep; beacon: beacon every period, RX otherwise; downlink: as beacon, plus TX at tx_duty while the link is up and the queue is not empty"}
+      beacon_len: {value: 1.0, unit: s, min: 0.05, max: 10, group: ops, desc: "Beacon airtime"} # ASSUMED
+      beacon_period: {value: 60, unit: s, min: 5, max: 3600, group: ops, desc: "Beacon period"} # ASSUMED
+      tx_duty: {value: 80, unit: "%", min: 0, max: 100, group: ops, desc: "TX fraction of time while downlinking (rest is RX)"} # ASSUMED
+      cr: {value: 1, unit: "-", min: 1, max: 4, group: link, desc: "LoRa coding rate index (1 = 4/5 ... 4 = 4/8)"}
+      ldro_auto: {value: true, group: link, desc: "Low-data-rate optimisation when the symbol time exceeds 16 ms (SF11/12 at 125 kHz)"}
+      sf_mode: {value: auto, options: [auto, SF7, SF8, SF9, SF10, SF11, SF12], group: link, desc: "Spreading factor: auto (sf <-> sf_fast on downlink margin) or forced"}
+      sf_up_margin: {value: 4, unit: dB, min: -10, max: 30, group: link, desc: "Switch to sf_fast when the downlink margin at sf_fast exceeds this"} # ASSUMED
+      sf_hyst: {value: 3, unit: dB, min: 0, max: 20, group: link, desc: "Fall back to sf when the margin at sf_fast drops below sf_up_margin - sf_hyst"} # ASSUMED
+      sf_dwell: {value: 30, unit: s, min: 0, max: 600, group: link, desc: "Minimum time between spreading-factor changes"} # ASSUMED
+      snr_req: {value: [-7.5, -10, -12.5, -15, -17.5, -20], unit: dB, min: -30, max: 10, group: link, desc: "Demodulation SNR threshold for SF7..SF12 (SX126x typical)"}
+      efficiency: {value: 60, unit: "%", min: 1, max: 100, group: link, desc: "Net / raw bit rate (overhead, half-duplex turnarounds)"} # ASSUMED
+      link_dl_only: {value: false, group: link, desc: "Link up needs only a positive downlink margin (else both directions)"}
+      nf: {value: 6, unit: dB, min: 0, max: 20, group: link, desc: "Receiver noise figure (SX126x)"} # ASSUMED
+      ext_noise: {value: 3, unit: dB, min: -10, max: 40, group: link, desc: "External noise seen by the dipole, dB above kT0B (Earth ~290 K + uplink interference)"} # ASSUMED
+      cable_loss: {value: 0.5, unit: dB, min: 0, max: 10, group: link, desc: "Feed, matching and misc losses"} # ASSUMED
+      q_log_kb: {value: 2, unit: kB, min: 0.01, max: 1000, group: queue, desc: "Size of a log item"} # ASSUMED
+      q_thumb_kb: {value: 15, unit: kB, min: 0.01, max: 1000, group: queue, desc: "Size of a thumbnail"} # ASSUMED
+      q_hq_kb: {value: 300, unit: kB, min: 1, max: 10000, group: queue, desc: "Size of a high-quality image"} # ASSUMED
+      q_init_log: {value: 1, unit: "-", min: 0, max: 100, group: queue, desc: "Logs queued at mission start"} # ASSUMED
+      q_init_thumb: {value: 2, unit: "-", min: 0, max: 100, group: queue, desc: "Thumbnails queued at mission start"} # ASSUMED
+      q_init_hq: {value: 1, unit: "-", min: 0, max: 100, group: queue, desc: "HQ images queued at mission start"} # ASSUMED
+      q_log_period: {value: 90, unit: min, min: 0, max: 1440, group: queue, desc: "A log item is queued every period (0 = never)"} # ASSUMED
+  camera:
+    name: Camera
+    kind: subsystem
+    parent: subsystems
+    group: optics
+    desc: IMX462 sensor, 6 mm lens, boresight +Z.
+    params:
+      focal_length: {value: 6, unit: mm, min: 1, max: 50, desc: "Lens focal length"}
+      fov_h: {value: 50, unit: deg, min: 5, max: 120, desc: "Horizontal field of view"}
+      p_capture: {value: 500, unit: mW, min: 0, max: 3000, group: power, desc: "Load while capturing"}
+      p_capture_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
+      t_capture_small: {value: 1, unit: s, min: 0.1, max: 60, group: imaging, desc: "Capture time, small image (camera at p_capture)"} # ASSUMED
+      t_compress_small: {value: 1, unit: s, min: 0, max: 600, group: imaging, desc: "Compression time after capture, small image (OBC at full power)"} # ASSUMED
+      t_capture_large: {value: 1, unit: s, min: 0.1, max: 60, group: imaging, desc: "Capture time, large image (camera at p_capture)"} # ASSUMED
+      t_compress_large: {value: 20, unit: s, min: 0, max: 600, group: imaging, desc: "Compression time after capture, large image (OBC at full power)"} # ASSUMED
+      capture_duty: {value: 0, unit: "%", min: 0, max: 100, group: power, desc: "Fraction of time capturing (100 = continuous; a later sequencer drives this)"}
+  adcs:
+    name: ADCS
+    kind: subsystem
+    parent: subsystems
+    group: adcs
+    params:
+      mode: {value: level_hold, options: ["off", detumble, level_hold, prograde, retrograde, manual], group: control, desc: "Attitude mode. off: ADCS unpowered, free tumble. detumble: B-dot rate damping. level_hold: antenna X level (on the orbit normal), camera Z+ level_pitch from nadir towards the velocity side. prograde: X level, Z+ along the velocity (thrust forward). retrograde: X level, Z+ against the velocity (thrust backward). manual: torquers set by manual_x/y/z only"}
+      detumble_next: {value: level_hold, options: [level_hold, stay], group: control, desc: "After detumble completes: switch to level_hold, or stay in detumble"} # ASSUMED
+      p_sensors: {value: 5, unit: mW, min: 0, max: 200, group: power, desc: "Sensor load"} # ASSUMED
+      p_sensors_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"} # ASSUMED
+      mtq_power: {value: 200, unit: mW, min: 0, max: 1000, group: power, desc: "Magnetorquer full drive, per axis"}
+      mtq_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
+      mtq_dipole: {value: 0.05, unit: A*m^2, min: 0, max: 0.5, desc: "Max dipole per axis"}
+      mtq_on_frac: {value: 80, unit: "%", min: 5, max: 100, desc: "Fraction of each control period the torquers are on (magnetometer sampled in the off part)"} # ASSUMED
+      level_pitch: {value: 60, unit: deg, min: -90, max: 90, group: control, desc: "level_hold: camera Z+ angle from nadir, positive towards the velocity side (60: horizon in view, looking somewhat forward)"} # ASSUMED
+      x_side: {value: "+normal", options: ["+normal", "-normal"], group: control, desc: "Hold modes: which way antenna X points along the orbit normal (+normal = direction of r x v)"} # ASSUMED
+      manual_x: {value: "off", options: [negative, "off", positive], group: manual, desc: "Manual torque: about body X (antenna axis) negative / off / positive; the three torquers are mixed for the best torque the field allows"}
+      manual_y: {value: "off", options: [negative, "off", positive], group: manual, desc: "Manual torque: about body Y (top) negative / off / positive"}
+      manual_z: {value: "off", options: [negative, "off", positive], group: manual, desc: "Manual torque: about body Z (camera axis) negative / off / positive"}
+      manual_kind: {value: torque, options: [torque, rate], group: manual, desc: "Manual mode: torque = arrows give torque about body axes; rate = SAS: hold the body rates manual_rate_x/y/z (like a reaction wheel; all zero = stop and hold still)"}
+      manual_rate_x: {value: 0, unit: deg/s, min: -10, max: 10, group: manual, desc: "Manual rate: commanded body rate about X"}
+      manual_rate_y: {value: 0, unit: deg/s, min: -10, max: 10, group: manual, desc: "Manual rate: commanded body rate about Y"}
+      manual_rate_z: {value: 0, unit: deg/s, min: -10, max: 10, group: manual, desc: "Manual rate: commanded body rate about Z"}
+      manual_drive: {value: 100, unit: "%", min: 0, max: 100, group: manual, desc: "Manual: torquer drive level (fraction of mtq_dipole on the largest axis)"}
+      res_dipole_comp: {value: 90, unit: "%", min: 0, max: 100, group: control, desc: "Fraction of the residual magnetic dipole (att.res_dipole) cancelled by a constant torquer command (in-orbit calibration); applied in detumble and hold modes"} # ASSUMED
+      bdot_tau: {value: 240, unit: s, min: 1, max: 3600, group: "ADCS tuning", desc: "Damping: soft-regime time constant (B-dot gain = I / tau)"} # ASSUMED
+      detumble_rate: {value: 0.5, unit: deg/s, min: 0.01, max: 10, group: control, desc: "Detumble complete when gyro |w| stays below this ..."} # ASSUMED
+      detumble_hold: {value: 60, unit: s, min: 0, max: 3600, group: control, desc: "... for this long"} # ASSUMED
+      hold_period: {value: 400, unit: s, min: 10, max: 10000, group: "ADCS tuning", desc: "Hold: pitch loop period (rotation about X) inside the capture cone; longer = softer"} # ASSUMED
+      hold_zeta: {value: 0.9, unit: "-", min: 0.05, max: 5, group: "ADCS tuning", desc: "Hold: pitch loop damping ratio"} # ASSUMED
+      level_period: {value: 400, unit: s, min: 100, max: 20000, group: "ADCS tuning", desc: "Hold: Y/Z loop period (keeps X level, Z in the orbit plane) inside the capture cone"} # ASSUMED
+      level_zeta: {value: 0.9, unit: "-", min: 0.05, max: 5, group: "ADCS tuning", desc: "Hold: Y/Z loop damping ratio"} # ASSUMED
+      rate_fast: {value: 1.0, unit: deg/s, min: 0.05, max: 30, group: "ADCS tuning", desc: "Damping: strong (saturating) above this body rate across the field"} # ASSUMED
+      rate_slow: {value: 0.3, unit: deg/s, min: 0.01, max: 30, group: "ADCS tuning", desc: "Damping: soft below this rate across the field; smooth taper between rate_slow and rate_fast"} # ASSUMED
+      auth_strong: {value: 100, unit: "%", min: 0, max: 100, group: "ADCS tuning", desc: "Damping: torquer authority used in the strong regime (fraction of mtq_dipole)"} # ASSUMED
+      auth_soft: {value: 20, unit: "%", min: 0, max: 100, group: "ADCS tuning", desc: "Damping: cap on the torquer authority in the soft regime"} # ASSUMED
+      deadband: {value: 0.05, unit: deg/s, min: 0, max: 5, group: "ADCS tuning", desc: "Damping: no damping below this rate across the field (avoids chatter at standstill)"} # ASSUMED
+      damp_rate: {value: 1.0, unit: deg/s, min: 0.1, max: 30, group: "ADCS tuning", desc: "Hold modes: above this rate (relative to the target) damp first, before slewing"} # ASSUMED
+      capture_cone: {value: 20, unit: deg, min: 1, max: 180, group: "ADCS tuning", desc: "Hold modes: inside this attitude error the soft hold runs; outside, the two-rotation slew planner"} # ASSUMED
+      slew_rate: {value: 0.5, unit: deg/s, min: 0.05, max: 10, group: "ADCS tuning", desc: "Slew: rate limit of each planned rotation"} # ASSUMED
+      sas_tau: {value: 4, unit: s, min: 1, max: 60, group: "ADCS tuning", desc: "SAS (manual rate and classic hold): time constant of the rate loop. Each 1 s step corrects about 80 %/sas_tau of the rate error. Smaller = stiffer and faster, too small = jumps back and forth; larger = softer"} # ASSUMED
+      sas_deadband: {value: 0.01, unit: deg/s, min: 0, max: 1, group: "ADCS tuning", desc: "SAS: rate errors (across the field) below this are ignored, so it stops pushing when nearly still"} # ASSUMED
+      hold_gain: {value: 0.02, unit: 1/s, min: 0.001, max: 0.5, group: "ADCS tuning", desc: "Classic hold: commanded correction rate per unit of attitude error (0.02: 25 deg error -> 0.5 deg/s, capped at slew_rate). Higher = snappier pointing, more torquer use"} # ASSUMED
+      controller: {value: classic, options: [classic, field_aware], group: "ADCS tuning", desc: "Controller for detumble and the hold modes. classic: damp / two-rotation slew / soft PD. field_aware: acts only across the field (where torque exists), never commands rotation about the field line, waits for the field to turn"}
+      deadzone_cone: {value: 20, unit: deg, min: 1, max: 60, group: "ADCS tuning", desc: "Deadzone: a needed rotation axis within this angle of the field line counts as uncontrollable (display, adcs.in_deadzone)"} # ASSUMED
+      fa_rate: {value: 1.0, unit: deg/s, min: 0.05, max: 10, group: "ADCS tuning", desc: "Field-aware: maximum commanded correction rate"} # ASSUMED
+      fa_gain: {value: 0.1, unit: 1/s, min: 0.001, max: 1, group: "ADCS tuning", desc: "Field-aware: manoeuvre rate per unit of remaining angle (0.1: 10 deg left -> 1 deg/s); higher = snappier, also limited by fa_rate and the braking distance"} # ASSUMED
+      fa_band: {value: 0.6, unit: deg/s, min: 0.01, max: 5, group: "ADCS tuning", desc: "Field-aware: full authority until the rate is within this of the commanded rate, proportional below. Too small = bang-bang chatter at the 1 s control step"} # ASSUMED
+      fa_auth: {value: 100, unit: "%", min: 0, max: 100, group: "ADCS tuning", desc: "Field-aware: torquer authority used (fraction of mtq_dipole)"} # ASSUMED
+      fa_bleed: {value: 2, unit: "-", min: 0, max: 10, group: "ADCS tuning", desc: "Field-aware: bleed gain for spin along the field line. Torquers cannot remove it directly; holding a small cross-field rotation on the side the field turns away drains it at this multiple of the field's turn rate (0 = off, plain damping)"} # ASSUMED
+      fa_plan_ratio: {value: 3, unit: "-", min: 1, max: 20, group: "ADCS tuning", desc: "Field-aware: a planned manoeuvre (up to three rotations across the field) runs only when its total turning is at most this multiple of the error. Above it the error lies mostly about the field line, and the controller waits for the field to turn away (no continuous correction, which would drag the error along with the field)"} # ASSUMED
+      fa_rate_deadband: {value: 0.005, unit: deg/s, min: 0, max: 1, group: "ADCS tuning", desc: "Field-aware: cross-field rate errors below this are ignored. Keep it small: the command already scales down near zero (fa_band), and a drift at this rate turns straight into attitude error (0.05 deg/s = 3 deg per minute)"} # ASSUMED
+      fa_att_deadband: {value: 2, unit: deg, min: 0, max: 30, group: "ADCS tuning", desc: "Field-aware: no correction below this attitude error across the field (avoids chatter)"} # ASSUMED
+      slew_band: {value: 0.3, unit: deg/s, min: 0.01, max: 10, group: "ADCS tuning", desc: "Slew: full authority until the rate is within this of the planned rate, then proportional"} # ASSUMED
+      att_knowledge_err: {value: 1.0, unit: deg, min: 0, max: 30, group: sensors, desc: "Attitude knowledge error, 1-sigma per axis, white per control period (no estimator modelled)"} # ASSUMED
+      mag_noise: {value: 0.1, unit: uT, min: 0, max: 10, group: sensors, desc: "Magnetometer white noise, 1-sigma per axis"} # ASSUMED
+      gyro_noise: {value: 0.01, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro white noise, 1-sigma per axis"} # ASSUMED
+      gyro_bias: {value: 0.02, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro bias, 1-sigma per axis (drawn at mission start)"} # ASSUMED
+      css_axes: {value: "+X,+Y,+Z", type: str, group: sensors, desc: "Normals of the 3 coarse sun sensor photodiodes (comma-separated axes)"} # ASSUMED
+      css_noise: {value: 1, unit: "%", min: 0, max: 20, group: sensors, desc: "Photodiode noise, 1-sigma, fraction of full scale"} # ASSUMED
+      css_min: {value: 20, unit: "%", min: 0, max: 100, group: sensors, desc: "CSS estimate valid when sunlit and the photodiode sum exceeds this"} # ASSUMED
+  vat:
+    name: Thruster (VAT)
+    kind: subsystem
+    parent: subsystems
+    group: propulsion
+    desc: Part of the Z- face (soldered to it), centre; thrust along +Z.
+    params:
+      manual: {value: auto, options: [auto, "on", "off"], group: ops, desc: "Manual override: auto = sequencer, on = charge and fire continuously at pulse_rate, off = never fire"}
+      diameter: {value: 16, unit: mm, min: 2, max: 40, group: geometry, desc: "Anode/cathode assembly diameter (model only)"}
+      length: {value: 8, unit: mm, min: 1, max: 40, group: geometry, desc: "Anode/cathode assembly length (model only)"}
+      p_charge: {value: 600, unit: mW, min: 0, max: 3000, group: power, desc: "Load while charging"}
+      p_charge_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
+      duty: {value: 0, unit: "%", min: 0, max: 100, group: power, desc: "Fraction of time firing / charging (a later sequencer drives this)"}
+      e_pulse: {value: 300, unit: mJ, min: 10, max: 2000, desc: "Energy per pulse"}
+      pulse_rate: {value: 1, unit: Hz, min: 0.1, max: 10, desc: "Pulse frequency"}
+      impulse_bit: {value: 10, unit: uN*s, min: 3, max: 50, desc: "Impulse per pulse"} # ASSUMED
+
+  # ======================================================================
+  # OPERATING LIMITS (Phase 3 UI). Read by the UI (chart limit lines, alarm
+  # colours), the `alarms` module (events) and the research-run summary.
+  # They do not change the physics. Kept as one block at the end of the file.
+  # ======================================================================
+  limits:
+    name: Operating limits
+    kind: limits
+    parent: sc
+    group: limits
+    desc: Min / max operating temperature per thermal node, battery charge window, alarm thresholds. Values outside show amber/red and log alarm events.
+    params:
+      t_zp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Z+ front face min temp", desc: "Minimum operating temperature: Z+ front face"} # ASSUMED
+      t_zp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Z+ front face max temp", desc: "Maximum operating temperature: Z+ front face"} # ASSUMED
+      t_zm_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Z- back face (cells) min temp", desc: "Minimum operating temperature: Z- back face (cells)"} # ASSUMED
+      t_zm_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Z- back face (cells) max temp", desc: "Maximum operating temperature: Z- back face (cells)"} # ASSUMED
+      t_yp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Y+ top face (cells) min temp", desc: "Minimum operating temperature: Y+ top face (cells)"} # ASSUMED
+      t_yp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Y+ top face (cells) max temp", desc: "Maximum operating temperature: Y+ top face (cells)"} # ASSUMED
+      t_ym_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Y- bottom plate (cells) min temp", desc: "Minimum operating temperature: Y- bottom plate (cells)"} # ASSUMED
+      t_ym_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Y- bottom plate (cells) max temp", desc: "Maximum operating temperature: Y- bottom plate (cells)"} # ASSUMED
+      t_xp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "X+ side face (cells) min temp", desc: "Minimum operating temperature: X+ side face (cells)"} # ASSUMED
+      t_xp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "X+ side face (cells) max temp", desc: "Maximum operating temperature: X+ side face (cells)"} # ASSUMED
+      t_xm_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "X- side face (cells) min temp", desc: "Minimum operating temperature: X- side face (cells)"} # ASSUMED
+      t_xm_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "X- side face (cells) max temp", desc: "Maximum operating temperature: X- side face (cells)"} # ASSUMED
+      t_wing_xp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X+ (cells) min temp", desc: "Minimum operating temperature: Wing X+ (cells)"} # ASSUMED
+      t_wing_xp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X+ (cells) max temp", desc: "Maximum operating temperature: Wing X+ (cells)"} # ASSUMED
+      t_wing_xm_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X- (cells) min temp", desc: "Minimum operating temperature: Wing X- (cells)"} # ASSUMED
+      t_wing_xm_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X- (cells) max temp", desc: "Maximum operating temperature: Wing X- (cells)"} # ASSUMED
+      t_battery_min: {value: -20, unit: degC, min: -150, max: 150, group: temperature, label: "Battery, discharge range min temp", desc: "Minimum operating temperature: Battery, discharge range"} # ASSUMED
+      t_battery_max: {value: 60, unit: degC, min: -150, max: 150, group: temperature, label: "Battery, discharge range max temp", desc: "Maximum operating temperature: Battery, discharge range"} # ASSUMED
+      t_obc_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "OBC electronics min temp", desc: "Minimum operating temperature: OBC electronics"} # ASSUMED
+      t_obc_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "OBC electronics max temp", desc: "Maximum operating temperature: OBC electronics"} # ASSUMED
+      t_radio_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Radio electronics min temp", desc: "Minimum operating temperature: Radio electronics"} # ASSUMED
+      t_radio_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Radio electronics max temp", desc: "Maximum operating temperature: Radio electronics"} # ASSUMED
+      t_camera_min: {value: -30, unit: degC, min: -150, max: 150, group: temperature, label: "Camera min temp", desc: "Minimum operating temperature: Camera"} # ASSUMED
+      t_camera_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Camera max temp", desc: "Maximum operating temperature: Camera"} # ASSUMED
+      t_vat_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Thruster electronics min temp", desc: "Minimum operating temperature: Thruster electronics"} # ASSUMED
+      t_vat_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Thruster electronics max temp", desc: "Maximum operating temperature: Thruster electronics"} # ASSUMED
+      t_frame_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Frame / EPS electronics min temp", desc: "Minimum operating temperature: Frame / EPS electronics"} # ASSUMED
+      t_frame_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Frame / EPS electronics max temp", desc: "Maximum operating temperature: Frame / EPS electronics"} # ASSUMED
+      t_antenna_min: {value: -150, unit: degC, min: -200, max: 200, group: temperature, label: "Antenna tape min temp", desc: "Minimum operating temperature: tape antenna"} # ASSUMED
+      t_antenna_max: {value: 150, unit: degC, min: -200, max: 200, group: temperature, label: "Antenna tape max temp", desc: "Maximum operating temperature: tape antenna"} # ASSUMED
+      t_battery_chg_min: {value: 0, unit: degC, min: -40, max: 60, group: temperature, label: "Battery charge min temp", desc: "Battery charging window, lower bound (outside the window shows amber)"} # ASSUMED
+      t_battery_chg_max: {value: 45, unit: degC, min: -40, max: 80, group: temperature, label: "Battery charge max temp", desc: "Battery charging window, upper bound (outside the window shows amber)"} # ASSUMED
+      warn_band: {value: 5, unit: K, min: 0, max: 30, group: temperature, label: "Temperature warning band", desc: "Amber when a temperature is within this distance of a limit"} # ASSUMED
+      soc_min: {value: 20, unit: "%", min: 0, max: 100, group: power, label: "Low battery alarm", desc: "Battery state of charge alarm threshold (red below, amber within 10 % above)"} # ASSUMED
+      margin_min: {value: 0, unit: dB, min: -20, max: 20, group: link, label: "Link margin alarm", desc: "Downlink margin alarm threshold while the satellite is in view (amber within 3 dB above)"} # ASSUMED
+
+  thermal:
+    name: Thermal network
+    kind: subsystem
+    parent: subsystems
+    group: thermal
+    desc: Lumped thermal network (14 nodes) and illumination settings. External face and wing optical properties and masses are on the face/wing entities.
+    params:
+      albedo: {value: 0.30, unit: "-", min: 0, max: 1, desc: "Earth albedo (mean)"} # ASSUMED
+      earth_ir: {value: 237, unit: W/m^2, min: 0, max: 400, desc: "Earth infrared flux at the surface"} # ASSUMED
+      t_space: {value: 3, unit: K, min: 0, max: 300, desc: "Deep-space sink temperature"}
+      m_battery: {value: 35, unit: g, min: 1, max: 100, desc: "Battery node mass (18350 cell + holder + MLI)"} # ASSUMED
+      cp_battery: {value: 1000, unit: J/kg/K, min: 100, max: 3000, desc: "Battery specific heat"} # ASSUMED
+      m_obc: {value: 15, unit: g, min: 1, max: 100, desc: "Computer board mass"} # ASSUMED
+      cp_obc: {value: 900, unit: J/kg/K, min: 100, max: 3000, desc: "Computer board specific heat"} # ASSUMED
+      m_radio: {value: 2, unit: g, min: 0.5, max: 100, desc: "Radio module mass (user: 2 g, soldered to the Z+ face PCB)"}
+      cp_radio: {value: 900, unit: J/kg/K, min: 100, max: 3000, desc: "Radio board specific heat"} # ASSUMED
+      m_camera: {value: 15, unit: g, min: 1, max: 100, desc: "Camera mass"} # ASSUMED
+      cp_camera: {value: 800, unit: J/kg/K, min: 100, max: 3000, desc: "Camera specific heat"} # ASSUMED
+      m_vat: {value: 12, unit: g, min: 1, max: 100, desc: "Thruster anode/cathode assembly mass (user: about 12 g)"}
+      cp_vat: {value: 700, unit: J/kg/K, min: 100, max: 3000, desc: "Thruster specific heat"} # ASSUMED
+      m_frame: {value: 76.8, unit: g, min: 1, max: 200, desc: "Frame / structure mass (remainder of the 250 g; phase 4: 66 + 8 thruster - 10.2 antenna; phase 5: + 13 from the 2 g radio)"} # ASSUMED
+      cp_frame: {value: 900, unit: J/kg/K, min: 100, max: 3000, desc: "Frame specific heat (aluminium)"} # ASSUMED
+      g_battery: {value: 0.01, unit: W/K, min: 0, max: 10, desc: "Battery to frame through MLI and standoffs"} # ASSUMED
+      g_obc: {value: 0.1, unit: W/K, min: 0, max: 10, desc: "Computer to frame"} # ASSUMED
+      g_radio: {value: 1.0, unit: W/K, min: 0, max: 10, desc: "Radio to the Z+ face (module soldered to it: strong)"} # ASSUMED
+      g_camera: {value: 0.1, unit: W/K, min: 0, max: 10, desc: "Camera to frame"} # ASSUMED
+      g_vat: {value: 2.0, unit: W/K, min: 0, max: 10, desc: "Thruster to the Z- face (part of it, soldered: strong)"} # ASSUMED
+      rad_internal: {value: true, group: radiation, desc: "Internal radiative exchange between the faces' inner sides and the internal nodes (simple area split, no view factors)"} # ASSUMED
+      eps_interior: {value: 0.8, unit: "-", min: 0, max: 1, group: radiation, desc: "Emissivity of the interior surfaces (faces' inner sides and internal blocks)"} # ASSUMED
+      rad_t_ref: {value: 293, unit: K, min: 150, max: 400, group: radiation, desc: "Temperature about which internal radiation is linearised (G = 4 sigma eps A T^3)"} # ASSUMED
+      rad_areas: {value: [2500, 4600, 600, 1400, 400, 6000], unit: mm^2, min: 0, max: 50000, group: radiation, desc: "Radiating areas of battery, obc, radio, camera, vat, frame: each face's inner area is split in these proportions"} # ASSUMED
+      g_stowed: {value: 0.05, unit: W/K, min: 0, max: 10, desc: "Extra wing-to-side-face conductance while stowed (contact + radiation)"} # ASSUMED
+      illum_step: {value: 4, unit: deg, min: 1, max: 15, desc: "Sun-direction grid step of the illumination lookup table"}
+      illum_samples: {value: 12, unit: "-", min: 2, max: 40, desc: "Shadow sample points per surface edge (n x n per surface)"}
+
+  att:
+    name: Attitude dynamics
+    kind: attitude
+    parent: sc
+    group: attitude
+    desc: Rigid-body attitude dynamics (Euler + quaternion, RK4 at the base tick) and disturbance torques.
+    params:
+      model: {value: dynamic, options: [dynamic, ideal], desc: "dynamic = rigid-body dynamics + magnetorquers; ideal = attitude follows the ADCS mode target exactly, zero actuator power"}
+      tipoff_rate: {value: 5, unit: deg/s, min: 0, max: 60, restart: true, desc: "Tip-off rate magnitude at ejection (random direction from the seed)"} # ASSUMED
+      res_dipole: {value: [0.0001, 0.0001, 0.0001], unit: A*m^2, min: -0.05, max: 0.05, group: disturbances, desc: "Residual magnetic dipole, body"} # ASSUMED
+      cp: {value: [0, 3, 0], unit: mm, min: -30, max: 30, group: disturbances, desc: "Aerodynamic centre of pressure, body (lever arm = cp - sc.com)"} # ASSUMED
+      dist_torque: {value: [0, 0, 0], unit: uN*m, min: -10, max: 10, group: disturbances, desc: "Constant extra disturbance torque, body"} # ASSUMED
+      gravity_gradient: {value: true, group: disturbances, desc: "Include gravity-gradient torque"}
+      aero: {value: true, group: disturbances, desc: "Include aerodynamic torque (drag force from orbit.ballistic_coeff and env.density)"}
+
+  # ---- Phase 3 ops: mission modes, sequencer, commands (docs/contracts/ops.md) ----
+  ops:
+    name: Mission sequencer
+    kind: subsystem
+    parent: obc
+    group: ops
+    desc: OBC mission modes, automatic transitions, command schedule, thruster bookkeeping, ground knowledge.
+    params:
+      start_deployed: {value: false, restart: true, desc: "Start the mission already deployed, in nominal mode (else stowed, in pre-deploy wait)"}
+      auto: {value: true, desc: "Automatic mode transitions (deploy timer, detumble done, safe, comms pass); off = modes change only by command"}
+      deploy_p_success: {value: 90, unit: "%", min: 0, max: 100, group: deploy, desc: "Probability that one burn attempt releases an element (each wing and the antenna rolled separately)"} # ASSUMED
+      deploy_retry_gap: {value: 60, unit: s, min: 0, max: 3600, group: deploy, desc: "Wait between the end of a burn attempt and the next one (attempts = 1 + antenna.burn_retries)"} # ASSUMED
+      detumble_rate: {value: 0.5, unit: deg/s, min: 0.01, max: 10, group: transitions, desc: "Detumble mode ends when the measured body rate (adcs.rate) stays below this ..."} # ASSUMED
+      detumble_hold: {value: 60, unit: s, min: 0, max: 3600, group: transitions, desc: "... for this long; then nominal"} # ASSUMED
+      safe_auto: {value: true, group: transitions, desc: "Enter safe mode automatically on low state of charge"}
+      safe_soc: {value: 20, unit: "%", min: 0, max: 100, group: transitions, desc: "Enter safe mode when SOC drops below this"} # ASSUMED
+      safe_recover_soc: {value: 40, unit: "%", min: 0, max: 100, group: transitions, desc: "Leave safe mode (to nominal) when SOC rises above this"} # ASSUMED
+      auto_comms: {value: true, group: transitions, desc: "Switch nominal -> comms pass while the ground station is in view, back at LOS"}
+      prop_budget: {value: 1.0, unit: N*s, min: 0, max: 100, group: thruster, desc: "Total impulse the thruster can deliver (propellant budget)"} # ASSUMED
+      mode_predeploy: {value: "obc.mode=light-sleep; camera.capture_duty=0; vat.duty=0; radio.mode=off; adcs.mode=off", type: str, group: modes, desc: "Mode table: pre-deploy wait (param=value; display units; omitted params unchanged)"} # ASSUMED
+      mode_deploy: {value: "obc.mode=full; camera.capture_duty=0; vat.duty=0; radio.mode=off", type: str, group: modes, desc: "Mode table: deploy (burn resistors are driven by the sequencer)"} # ASSUMED
+      mode_detumble: {value: "obc.mode=reduced; camera.capture_duty=0; vat.duty=0; radio.mode=beacon; adcs.mode=detumble", type: str, group: modes, desc: "Mode table: detumble"} # ASSUMED
+      mode_safe: {value: "obc.mode=light-sleep; obc.reduced_duty=10; camera.capture_duty=0; vat.duty=0; radio.mode=beacon", type: str, group: modes, desc: "Mode table: safe"} # ASSUMED
+      mode_nominal: {value: "obc.mode=reduced; camera.capture_duty=0; vat.duty=0; radio.mode=beacon", type: str, group: modes, desc: "Mode table: nominal"} # ASSUMED
+      mode_comms: {value: "obc.mode=full; camera.capture_duty=0; vat.duty=0; radio.mode=downlink", type: str, group: modes, desc: "Mode table: comms pass"} # ASSUMED
+      mode_imaging: {value: "obc.mode=full; vat.duty=0; radio.mode=beacon", type: str, group: modes, desc: "Mode table: imaging (OBC at full power covers the compression; camera.capture_duty is driven by the sequencer during each capture)"} # ASSUMED
+      mode_thrusting: {value: "obc.mode=full; camera.capture_duty=0; vat.duty=100; radio.mode=beacon", type: str, group: modes, desc: "Mode table: thrusting (attitude is NOT changed: select prograde / retrograde before firing)"} # ASSUMED
+
+  # ---- Phase 7 ops: onboard storage, images, downlink packets (docs/contracts/ops.md) ----
+  ops.data:
+    name: Onboard data storage
+    kind: subsystem
+    parent: ops
+    group: data
+    desc: Image and log storage on the computer (flash for software and RAM not counted).
+    params:
+      storage_kb: {value: 125000, unit: kB, min: 0, max: 10000000, desc: "Storage capacity for images and logs (125 MB)"}
+      delete_after_downlink: {value: true, desc: "Free an item's space once it is fully downlinked (off: it stays stored)"}
+      packet_bytes: {value: 200, unit: B, type: int, min: 1, max: 255, desc: "Downlink packet payload size (presentation only: packets = bytes sent / payload)"} # ASSUMED

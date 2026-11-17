@@ -1,0 +1,24 @@
+# OBJ body name -> entity id. Used by the 3D viewer when assets/model/*.obj exists.
+# Object/group names in the OBJ (the `o` / `g` lines) are matched exactly, then
+# case-insensitively by prefix. Unmapped bodies are drawn but not pickable.
+units_to_mm: 1.0          # multiply OBJ coordinates by this to get mm
+origin_mm: [0, 0, 0]      # body-frame position of the OBJ origin (mm)
+bodies:
+  Face_ZP: face.zp
+  Face_ZM: face.zm
+  Face_YP: face.yp
+  Face_YM: face.ym
+  BottomPlate: face.ym
+  Face_XP: face.xp
+  Face_XM: face.xm
+  Wing_XP: wing.xp
+  Wing_XM: wing.xm
+  Antenna: antenna
+  Antenna_L: antenna
+  Antenna_R: antenna
+  Lens: camera
+  Camera: camera
+  VAT: vat
+  Battery: battery
+  OBC: obc
+  Radio: radio
