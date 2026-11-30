@@ -39,6 +39,10 @@ export interface Settings {
   heroAngle: number; heroOrbit: number; cineOrbit: number; // phase 25: start menu view (deg)
   tiledEarth: boolean; // phase 25: tiled Earth in the close-up views (off = the classic single maps)
   cleanSat: boolean; // phase 25: satellite view without overlays (vectors, arcs, axes, labels)
+  // phase 26: advanced look (Settings > ADVANCED LOOK); multipliers are 1 = the built-in look
+  camExposureUi: boolean; oceanMask: boolean; waterLoose: number; cityLights: number; twilight: number; cloudShadow: number; cloudBright: number; lightning: boolean;
+  starsNight: number; starsDay: number; starFade: number; auroraBright: number; sunsetGlow: number; limbStrength: number;
+  bodyColor: string; cellGloss: number; flareStrength: number; ledBright: number;
 }
 export const DEFAULT_SETTINGS: Settings = {
   uiScale: 1, telemetryFirst: true, smooth: true, showHud: true,
@@ -51,6 +55,9 @@ export const DEFAULT_SETTINGS: Settings = {
   edges: true, bloom: false, bloomStrength: 0.1, shadows: false, reflections: false, anisoMax: false,
   oceanGain: 2, sunGlint: true, haze: 1,
   heroAngle: -15, heroOrbit: 0, cineOrbit: 0, tiledEarth: true, cleanSat: false,
+  camExposureUi: false, oceanMask: true, waterLoose: 0.5, cityLights: 1, twilight: 1, cloudShadow: 1, cloudBright: 1, lightning: true,
+  starsNight: 1, starsDay: 0.45, starFade: 1, auroraBright: 1, sunsetGlow: 1, limbStrength: 1,
+  bodyColor: "#1c2846", cellGloss: 1, flareStrength: 1, ledBright: 1,
 };
 export type Overlay = "none" | "temp" | "power" | "illum" | "heat";
 const LS = "sc1.ui.";

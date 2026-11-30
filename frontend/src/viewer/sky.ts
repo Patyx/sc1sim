@@ -58,6 +58,7 @@ export class BodySky {
   sunsetK = 0;
   /** phase 25: 0..1 set by the view when something (the satellite) is in front of the Sun's disc */
   sunBlocked = 0;
+  private starK = 1;
 
   /** phase 25: stars on/off around an environment-map capture (they would show as sharp dots in glossy parts) */
   hideStarsFor(fn: () => void) {
@@ -73,9 +74,12 @@ export class BodySky {
     const p = this.sun.getWorldPosition(new THREE.Vector3()).project(cam);
     const inView = lit && p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1;
     // phase 25: weaker on the day side (sunlit), as the eye / camera would see them next to the bright Earth
-    const target = inView ? 0.08 : lit ? 0.45 : 1;
+    const S = store.settings;                       // phase 26: Stars (night) / Stars (day)
+    const target = (inView ? 0.08 : lit ? (S.starsDay ?? 0.45) : 1) * (S.starsNight ?? 1);
     m.transparent = true;
-    m.opacity += (target - m.opacity) * 0.15;
+    this.starK += (target - this.starK) * 0.15;
+    m.opacity = Math.min(1, this.starK);
+    m.color.setScalar(Math.max(1, this.starK));      // above 100 %: brighter colour, not just alpha
   }
 
   /** Returns false when telemetry is not ready. Uses the smoothed pose (lib/pose.ts). */

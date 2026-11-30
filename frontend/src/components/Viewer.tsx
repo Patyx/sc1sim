@@ -7,6 +7,7 @@ import { commandAxis, toggleManualMode, manualOn, manualKind, axisInfo, axisCmd,
 import { api, clearHighlight, rest, select, setHovered, setSettings, setTempAbsolute, setUi, store, tm, tm1, useVersion, type Overlay } from "../lib/store";
 import { marginCss } from "../viewer/linkBeam";
 import { realStatus } from "../viewer/earth";
+import { camExposure } from "../viewer/CameraView";
 import { DEG, fmtNum } from "../lib/format";
 import { cmapGradient } from "../lib/colormap";
 import GroundView from "./GroundView";
@@ -127,6 +128,7 @@ export default function Viewer() {
       {view === "satellite" && store.overlay !== "none" && <Legend />}
       {view === "ground" && <div className="view-overlay"><GroundView /></div>}
       {view === "camera" && <CamHud />}
+      {view === "camera" && store.settings.camExposureUi && <CamExposureBar />}
       {view === "camera" && <CamManual />}
       {view === "camera" && <TakePicture />}
       {(view === "camera" || view === "satellite") && <ManualKeys />}
@@ -268,16 +270,64 @@ function CamExposure() {
   const evTxt = isFinite(ev) ? `${ev >= 0 ? "+" : "−"}${Math.abs(ev).toFixed(1)} EV` : "no light";
   return (
     <>
+      {store.settings.camExposureUi && <>   {/* phase 26G: behind Settings > Camera exposure controls */}
       <Row k={`ISO (${c.mode === "manual" ? "manual" : "auto"})`} v={String(c.iso)} tip="camera.exposure_mode, camera.iso: sensor gain a picture taken now would use" />
       <Row k="Shutter" v={`${fmtNum(c.shutter_ms ?? 0)} ms`} tip="Exposure time a picture taken now would use" />
       <div className={/exposed/.test(v) ? "lv-amber" : ""}>
         <Row k="Exposure" v={evTxt} tip="Against a correct exposure (0 EV); camera.under_exposure / over_exposure set the limits" />
       </div>
+      </>}
       <div className={/smear/.test(v) ? "lv-amber" : ""}>
         <Row k="Smear" v={`${fmtNum(c.smear_px ?? 0)} px`} tip="Image motion during the exposure, pixels (camera.smear_max is the limit)" />
       </div>
       <Row k="Sun at target" v={c.sun_el_deg == null ? "—" : `${c.sun_el_deg.toFixed(0)}°`} tip="Sun elevation where the boresight meets the Earth" />
     </>
+  );
+}
+
+/** phase 26F: manual exposure, top middle of the Camera view. AUTO: camera.exposure_mode = auto. MANUAL: starts
+ *  from the ISO and shutter auto uses right now, then the slider sets camera.shutter in 1/3 stops. The render
+ *  follows: drawn as much brighter / darker as the manual picture would be against auto (vs_auto). */
+interface CamNowX extends CamNow { vs_auto?: number | null }
+function CamExposureBar() {
+  useVersion();
+  const [c, setC] = useState<CamNowX | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => rest<CamNowX>("GET", "/api/camera/now").then((r) => {
+      if (!alive) return;
+      setC(r);
+      if (r.mode !== "manual") camExposure.target = 1;
+      else if (r.vs_auto != null && r.vs_auto > 0) camExposure.target = Math.min(64, Math.max(1 / 64, r.vs_auto));
+    }).catch(() => {});
+    poll();
+    const t = setInterval(poll, 500);
+    return () => { alive = false; clearInterval(t); camExposure.target = 1; };   // hidden: drawn at auto
+  }, []);
+  const P = (id: string) => store.params.get(id)?.value as number | undefined;
+  if (!store.params.has("camera.shutter")) return null;
+  const manual = store.params.get("camera.exposure_mode")?.value === "manual";
+  const lo = Math.log2((P("camera.shutter_min") ?? 2e-5) * 1e3), hi = Math.log2((P("camera.shutter_max") ?? 0.1) * 1e3);
+  const shMs = manual ? (P("camera.shutter") ?? 1e-3) * 1e3 : c?.shutter_ms ?? 1;
+  const iso = manual ? P("camera.iso") ?? 100 : c?.iso ?? 100;
+  const shTxt = shMs >= 1000 ? `${(shMs / 1000).toFixed(1)} s` : shMs >= 1 ? `${fmtNum(shMs)} ms` : `1/${Math.round(1000 / shMs)} s`;
+  const ev = manual && c?.vs_auto ? Math.log2(c.vs_auto) : 0;
+  const setMode = (m: boolean) => {
+    if (m === manual) return;
+    if (m && c?.shutter_ms) { api.setParam("camera.iso", c.iso ?? 100); api.setParam("camera.shutter", c.shutter_ms / 1e3); }
+    api.setParam("camera.exposure_mode", m ? "manual" : "auto");
+  };
+  return (
+    <div className="cam-exp" title="Camera exposure. AUTO: the camera picks ISO and shutter. MANUAL: set the shutter (1/3 stops); the view is drawn as bright as the picture would come out, against auto">
+      <span className="seg">
+        <button className={!manual ? "on" : ""} onClick={() => setMode(false)}>AUTO</button>
+        <button className={manual ? "on" : ""} onClick={() => setMode(true)}>MANUAL</button>
+      </span>
+      <b className={"num cam-exp-ev" + (Math.abs(ev) > 2 ? " lv-amber" : "")}>{manual ? `${ev >= 0 ? "+" : "−"}${Math.abs(ev).toFixed(1)} EV` : "auto"}</b>
+      <input type="range" min={lo} max={hi} step={1 / 3} disabled={!manual} value={Math.log2(shMs)}
+        onChange={(e) => api.setParam("camera.shutter", 2 ** +e.target.value / 1e3)} />
+      <span className="num cam-exp-v">{shTxt} · ISO {Math.round(iso)}</span>
+    </div>
   );
 }
 

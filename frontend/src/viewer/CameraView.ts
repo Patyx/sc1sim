@@ -5,27 +5,23 @@ import * as THREE from "three";
 import { store } from "../lib/store";
 import { BodySky } from "./sky";
 import { liveTileCap } from "./earthTiles";
-import { LinkBeam } from "./linkBeam";
-import { makeLabel } from "./OrbitView";
-import { gsRelBody, pose } from "../lib/pose";
-import { tm1 } from "../lib/store";
 import type { ViewController } from "./SceneManager";
+
+/** phase 26F: set by the Camera view's exposure bar: manual exposure against what auto would give (1 = auto) */
+export const camExposure = { target: 1 };
 
 export class CameraView implements ViewController {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(30, 1, 0.5, 3e6);
   private sky: BodySky;
   private aspect = 1;
-  private link = new LinkBeam(6);
-  private gsMark: THREE.Sprite;
+  /** phase 26F: manual exposure preview (eased towards camExposure.target) */
+  exposure = 1;
 
   constructor() {
     this.scene.background = new THREE.Color(0x000000);
     this.sky = new BodySky(0, 1.5e6, 2.5e6, 0.05);
-    this.scene.add(this.sky.group, this.link.group);
-    this.gsMark = makeLabel("◎ GLIWICE", "#ffb347", 12);
-    this.gsMark.material.depthTest = false;
-    this.scene.add(this.gsMark);
+    this.scene.add(this.sky.group);   // phase 26F: a clean render: no ground station label or link line
     // three cameras look along local -Z: turn 180 deg about Y so it looks along body +Z, up = body +Y
     this.camera.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
   }
@@ -57,14 +53,7 @@ export class CameraView implements ViewController {
     this.applyFov();
     this.sky.update();
     this.sky.fadeStarsFor(this.camera);
-    // ground station marker and the radio link (from just below the lens toward Gliwice), km
-    const g = gsRelBody(pose());
-    const vis = !!g && tm1("gs.in_view") > 0.5;
-    this.gsMark.visible = vis;
-    if (g && vis) {
-      const gk = g.multiplyScalar(1e-3);
-      this.gsMark.position.copy(gk);
-      this.link.update(new THREE.Vector3(0, -0.3, 1.5), gk, dtWall);
-    } else this.link.group.visible = false;
+    const k = Math.min(1, dtWall * 4);
+    this.exposure = Math.exp(Math.log(this.exposure) + (Math.log(camExposure.target) - Math.log(this.exposure)) * k);
   }
 }

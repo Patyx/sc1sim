@@ -204,22 +204,44 @@ function tileGeometry(z: number, x: number, y: number, R: number): THREE.BufferG
   const dLon = (2 * Math.PI) / 2 ** (z + 1), dLat = Math.PI / 2 ** z;
   const lon0 = -Math.PI + x * dLon, lat1 = Math.PI / 2 - y * dLat;
   const n = Math.max(8, Math.min(64, Math.round(((dLon * 180) / Math.PI) / 0.7)));   // ~0.7 deg segments: no gaps between levels
-  const pos = new Float32Array((n + 1) * (n + 1) * 3), nor = new Float32Array(pos.length), uv = new Float32Array((n + 1) * (n + 1) * 2);
+  // phase 26E: plus a skirt: each edge repeated a little below the surface, so the hairline cracks where a
+  // coarse tile meets finer neighbours (T-junctions) show the tile's own texture, not the atmosphere shell behind
+  const NV = (n + 1) * (n + 1), NS = 4 * (n + 1);
+  const pos = new Float32Array((NV + NS) * 3), nor = new Float32Array(pos.length), uv = new Float32Array((NV + NS) * 2);
+  const vert = (i: number, lat: number, lon: number, rr: number) => {
+    const cx = Math.cos(lat) * Math.cos(lon), cy = Math.cos(lat) * Math.sin(lon), cz = Math.sin(lat);
+    pos.set([rr * cx, rr * cy, rr * cz], i * 3);
+    nor.set([cx, cy, cz], i * 3);
+    uv.set([(lon + Math.PI) / (2 * Math.PI), (lat + Math.PI / 2) / Math.PI], i * 2);   // global equirectangular
+  };
   let i = 0;
   for (let r = 0; r <= n; r++) {
     const lat = lat1 - (r / n) * dLat;
-    for (let c2 = 0; c2 <= n; c2++, i++) {
-      const lon = lon0 + (c2 / n) * dLon;
-      const cx = Math.cos(lat) * Math.cos(lon), cy = Math.cos(lat) * Math.sin(lon), cz = Math.sin(lat);
-      pos.set([R * cx, R * cy, R * cz], i * 3);
-      nor.set([cx, cy, cz], i * 3);
-      uv.set([(lon + Math.PI) / (2 * Math.PI), (lat + Math.PI / 2) / Math.PI], i * 2);   // global equirectangular
-    }
+    for (let c2 = 0; c2 <= n; c2++, i++) vert(i, lat, lon0 + (c2 / n) * dLon, R);
   }
   const idx: number[] = [];
   for (let r = 0; r < n; r++) for (let c2 = 0; c2 < n; c2++) {
     const a = r * (n + 1) + c2, b = a + n + 1;
     idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const seg = Math.max(dLon, dLat) / n, Rs = R * (1 - Math.max(3e-4, 0.6 * seg * seg));   // deeper than the chord sag
+  const edges: ((k: number) => number)[] = [
+    (k) => k,                         // top row
+    (k) => n * (n + 1) + k,           // bottom row
+    (k) => k * (n + 1),               // left column
+    (k) => k * (n + 1) + n,           // right column
+  ];
+  for (const e of edges) {
+    const base = i;
+    for (let k = 0; k <= n; k++, i++) {
+      const g0 = e(k);
+      const lat = lat1 - (Math.floor(g0 / (n + 1)) / n) * dLat, lon = lon0 + ((g0 % (n + 1)) / n) * dLon;
+      vert(i, lat, lon, Rs);
+    }
+    for (let k = 0; k < n; k++) {     // both windings: the skirt shows from either side
+      const a = e(k), b = e(k + 1), c = base + k, d = base + k + 1;
+      idx.push(a, c, b, b, c, d, a, b, c, b, d, c);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));

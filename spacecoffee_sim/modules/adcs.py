@@ -142,6 +142,7 @@ class AdcsModule(SimModule):
         self.auth_strong, self.auth_soft = p("adcs.auth_strong"), p("adcs.auth_soft")
         self.deadband = p("adcs.deadband")
         self.controller = p("adcs.controller")
+        self.hold_cone = p("adcs.hold_cone")             # phase 26G
         self.dz_cone = p("adcs.deadzone_cone")
         self.fa_rate, self.fa_gain, self.fa_band = p("adcs.fa_rate"), p("adcs.fa_gain"), p("adcs.fa_band")
         self.fa_auth, self.fa_db = p("adcs.fa_auth"), p("adcs.fa_att_deadband")
@@ -396,7 +397,37 @@ class AdcsModule(SimModule):
                 elif self.recovering and ang_est < 0.5 * self.cone:
                     self.recovering = False
                     self.ctx.events.log("adcs", "Recovered: back inside half the capture cone", source=self.name)
-            if mode == M_LEVEL and self.band > 0 and self.controller == "classic":
+            if self.controller == "cone":
+                # phase 26G: the auto-mode law for the hold modes. One rotation is left free (the target
+                # follows the satellite in it, so the torquers never fight the rotation the field takes away):
+                # level_hold: the heading (rotation about the local vertical); antenna level and camera
+                # pitch held. prograde / retrograde: the roll about Z; Z+ along / against the velocity.
+                # Tolerance cone hold_cone (corrects only beyond half of it), gain ax_gain, the target's
+                # turn fed forward, rate loop ax_tau, projected across the field.
+                upv = _unit(r)
+                if mode == M_LEVEL:
+                    # heading from the antenna X (level in the target, so well defined even with the camera
+                    # near nadir, as auto does); the camera only if X is near vertical
+                    Xt_, Xb_ = (tgt[0], tgt[3], tgt[6]), (R_est[0], R_est[3], R_est[6])
+                    th_ = (tuple(Xt_[k] - dot(Xt_, upv) * upv[k] for k in range(3)), tuple(Xb_[k] - dot(Xb_, upv) * upv[k] for k in range(3)))
+                    if dot(th_[1], th_[1]) < 0.09:
+                        Ct, Cb = (tgt[2], tgt[5], tgt[8]), (R_est[2], R_est[5], R_est[8])
+                        th_ = (cross(upv, Ct), cross(upv, Cb))
+                    psi = _rot_angle(upv, th_[0], th_[1])
+                    cols = [_rot_vec(upv, psi, (tgt[j], tgt[3 + j], tgt[6 + j])) for j in range(3)]
+                    tgt = from_columns(cols[0], cols[1], cols[2])
+                else:
+                    Zt_ = (tgt[2], tgt[5], tgt[8])
+                    Xb_ = (R_est[0], R_est[3], R_est[6])
+                    xr_ = tuple(Xb_[k] - dot(Xb_, Zt_) * Zt_[k] for k in range(3))
+                    Xt_ = _unit(xr_) if dot(xr_, xr_) > 1e-6 else (tgt[0], tgt[3], tgt[6])
+                    tgt = from_columns(Xt_, cross(Zt_, Xt_), Zt_)
+                q_t = dcm_to_q(tgt)
+                m, tau, rr_, es, ang_b = self._track(R_est, q_est, q_t, self.pt.target_rate_eci(mode, r, vel), self.hold_cone,
+                                                     self.ax_gain, gyro, mag, b2, ok)
+                eax, rerr = es, rr_
+                self.stage = 3 if ang_b <= self.hold_cone else 2
+            elif mode == M_LEVEL and self.band > 0 and self.controller == "classic":
                 # phase 25: heading band. The target turns about the local vertical to follow the
                 # satellite, up to +-level_heading_band from along-track: antenna level and camera
                 # pitch are held, the heading floats (the rotation the field takes away over the poles)
@@ -423,7 +454,9 @@ class AdcsModule(SimModule):
                     self.ctx.events.log("adcs", f"Predictive hold: error {math.degrees(ang_est):.0f} deg, soft recovery", source=self.name)
                 elif self.recovering and ang_est < 0.5 * self.cone:
                     self.recovering = False
-            if self.controller == "predictive" and not self.recovering:
+            if self.controller == "cone":
+                pass                                       # phase 26G: done above
+            elif self.controller == "predictive" and not self.recovering:
                 gc = gyro if self.est_on else (gyro[0] - self.bias[0], gyro[1] - self.bias[1], gyro[2] - self.bias[2])
                 ws_ = (gc[0] - w_t[0], gc[1] - w_t[1], gc[2] - w_t[2])
                 es = self._latched_error(qe)

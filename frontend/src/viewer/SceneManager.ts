@@ -20,6 +20,8 @@ export interface ViewController {
   /** ndc in [-1,1]; return entity id under the pointer or null */
   pick?(ndc: THREE.Vector2): string | null;
   setActive(on: boolean): void;
+  /** phase 26F: render exposure multiplier (Camera view: manual exposure preview); default 1 */
+  exposure?: number;
   /** phase 25: called before each render with the renderer (e.g. environment-map capture) */
   beforeRender?(renderer: THREE.WebGLRenderer): void;
 }
@@ -119,6 +121,7 @@ export class SceneManager {
 
   private draw(v: ViewController) {
     v.beforeRender?.(this.renderer);
+    this.renderer.toneMappingExposure = 1.05 * (v.exposure ?? 1);   // phase 26F
     if (store.settings.bloom) {
       this.renderPass.scene = v.scene;
       this.renderPass.camera = v.camera;

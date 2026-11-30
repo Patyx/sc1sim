@@ -930,10 +930,10 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .leftbar-foot .sat-icon { flex: none; margin-left: 2px; }
 
 /* phase 25: settings half transparent; translucent bars dim and blur what is behind them so grey text
-   stays readable over bright clouds */
-.settings { background: rgba(12, 16, 19, 0.5); backdrop-filter: blur(8px) brightness(0.55); }
-.app.glass .left, .app.glass .right, .app.glass .bottom { backdrop-filter: blur(6px) brightness(0.55); }
-.app.glass .view-tabs, .edge-tab { backdrop-filter: blur(6px) brightness(0.55); }
+   stays readable over bright clouds. Phase 26E: a little less blur everywhere, settings more transparent */
+.settings { background: rgba(12, 16, 19, 0.35); backdrop-filter: blur(6px) brightness(0.55); }
+.app.glass .left, .app.glass .right, .app.glass .bottom { backdrop-filter: blur(4.5px) brightness(0.55); }
+.app.glass .view-tabs, .edge-tab { backdrop-filter: blur(4.5px) brightness(0.55); }
 .tb-right .settings-anchor { display: inline-flex; }
 /* phase 25: settings button in the cinematic, left of SKIP */
 .cine-gear { position: absolute; top: 14px; right: 112px; opacity: 0.7; background: rgba(10,14,18,0.45); }
@@ -946,3 +946,20 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .edge-tab { font-size: 17px; line-height: 1; }
 .edge-tab.left, .edge-tab.right { padding: 34px 5px; }
 .edge-tab.bottom { padding: 3px 30px; }
+/* phase 26: ADVANCED LOOK section (full width, folded by default) */
+.settings .c-adv { --sc: #c39bff; margin-top: 10px; }
+.settings .c-adv h4.fold { cursor: pointer; display: flex; align-items: center; gap: 12px; }
+.settings .c-adv h4 .btn { font-size: 9.5px; padding: 1px 8px; }
+.settings .c-adv .adv-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.settings .c-adv h5 { margin: 2px 0 3px; font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); font-weight: 600; }
+.settings .c-adv input[type="color"] { width: 44px; height: 18px; border: 1px solid var(--rule); background: none; padding: 0; }
+
+/* phase 26F: Camera view exposure bar, top middle (compact, fits between the HUD and the view options) */
+.cam-exp { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); z-index: 5; box-sizing: border-box; width: 186px;
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 3px 6px;
+  background: rgba(7, 10, 12, 0.78); border: 1px solid var(--rule); padding: 4px 7px; font-size: 10.5px; }
+.app.glass .cam-exp { left: calc(50% + (var(--inset-l) - var(--inset-r)) / 2); }
+.cam-exp .cam-exp-ev { text-align: right; white-space: nowrap; }
+.cam-exp input[type=range], .cam-exp .cam-exp-v { grid-column: 1 / -1; width: 100%; min-width: 0; margin: 0; }
+.cam-exp .cam-exp-v { text-align: center; color: var(--dim); white-space: nowrap; }
+.cam-exp input[type=range]:disabled { opacity: 0.4; }

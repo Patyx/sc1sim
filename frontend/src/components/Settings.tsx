@@ -6,6 +6,9 @@ import { still } from "../viewer/SceneManager";
 import { texInfo } from "../viewer/earth";
 import { tileInfo } from "../viewer/earthTiles";
 
+/** phase 26: the ADVANCED LOOK keys (reset together) */
+const ADV_KEYS = ["oceanMask", "waterLoose", "cityLights", "twilight", "cloudShadow", "cloudBright", "lightning", "starsNight", "starsDay", "starFade",
+  "auroraBright", "sunsetGlow", "limbStrength", "bodyColor", "cellGloss", "flareStrength", "ledBright"] as const;
 /** phase 25: graphics presets (performance-relevant settings only) */
 const GFX_PRESETS = {
   low: { tiledEarth: false, texRes: 4096, clouds: false, aurora: false, bloom: false, shadows: false, reflections: false, anisoMax: false, lensFlare: false },
@@ -49,6 +52,7 @@ export default function SettingsMenu({ onClose, pos }: { onClose: () => void; po
   useVersion();
   const S = store.settings;
   const [busy, setBusy] = useState(false);
+  const [adv, setAdv] = useState(false);
   // phase 25: stays open while the mouse is outside; closes on a click elsewhere (the gear toggles it itself)
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -128,6 +132,7 @@ export default function SettingsMenu({ onClose, pos }: { onClose: () => void; po
           {chk("sparklines", "Sparklines in Systems", "Last-orbit power and temperature next to each row (widens the left bar to at least 350 px)")}
           {chk("telemetryFirst", "Inspector: telemetry above parameters", "Order of the inspector sections")}
           {chk("showHud", "HUD boxes in the 3D views", "Readout boxes in the 3D views (each can also be collapsed)")}
+          {chk("camExposureUi", "Camera exposure controls", "Camera view: the exposure bar (AUTO / MANUAL shutter) at the top and the ISO / shutter / exposure rows in the CAMERA box. Off: hidden, and the view is drawn at the auto exposure")}
           {chk("navball", "Navball in manual ADCS mode", "KSP-style navball (orbit frame seen along +Z), bottom right of the Satellite and Camera views")}
           {chk("stateIcons", "State icons in the Systems list", "Small state icons next to each subsystem in the Systems list (the 3D icons have their own toggle in the Satellite view)")}
           <label className="set-row" title="Translucent bars: the 3D view extends behind them">
@@ -193,6 +198,44 @@ export default function SettingsMenu({ onClose, pos }: { onClose: () => void; po
           <button className="btn set-big" title="90 s launch cinematic: second-stage cutoff and deployment of SpaceCoffee-1 (Esc or SKIP to leave)" onClick={() => { onClose(); setUi({ cinematic: true }); }}>▶ LAUNCH CINEMATIC<span>90 s · Esc or SKIP to leave</span></button>
         </>)}
       </div>
+      {/* phase 26: values that used to be fixed in the shaders and models; folded by default */}
+      <section className={"set-sec c-adv" + (adv ? " open" : "")}>
+        <h4 className="fold" onClick={() => setAdv(!adv)}>{adv ? "▾" : "▸"} ADVANCED LOOK
+          {adv && <button className="btn" onClick={(e) => { e.stopPropagation(); setSettings(Object.fromEntries(ADV_KEYS.map((k) => [k, DEFAULT_SETTINGS[k]])) as Partial<typeof S>); }}>RESET THESE</button>}
+        </h4>
+        {adv && <div className="adv-cols">
+          <div>
+            <h5>EARTH SURFACE</h5>
+            {chk("oceanMask", "Ocean from coastlines", "Use the Map view's coastlines (Natural Earth) as the ocean mask: open sea is always water, land is never water, and only a ~30 km coastal strip uses the Coastal water colour test")}
+            {range("waterLoose", "Coastal water", "Which pixels of the day map count as water (ocean colour, sun glint, night wash). 0 = strict (dark blue only); higher also takes in greener, muddier coastal water with softer edges, so patchy shallow seas do not show as stair-steps (above 100 % it gets very loose; up to 300 %). With Ocean from coastlines on, this only decides the coastal strip", 0, 3, 0.05, pct)}
+            {range("cityLights", "City lights", "Brightness of the night lights (realistic look)", 0, 3, 0.05, pct)}
+            {range("twilight", "Twilight band", "Strength of the orange band along the terminator (both looks)", 0, 3, 0.05, pct)}
+            {range("cloudShadow", "Cloud shadows", "How dark the cloud shadows on the ground are", 0, 2.4, 0.05, pct)}
+            {range("cloudBright", "Cloud brightness", "Brightness of both cloud layers", 0.3, 1.6, 0.05, pct)}
+            {chk("lightning", "Lightning", "Occasional lightning flashes in the dark storm clouds on the night side")}
+          </div>
+          <div>
+            <h5>SKY AND ATMOSPHERE</h5>
+            {range("starsNight", "Stars", "Star brightness (100 % = as before); also scales the day value", 0, 2, 0.05, pct)}
+            {range("starsDay", "Stars in sunlight", "Star brightness while the satellite is in sunlight, relative to the night (45 % = as before)", 0, 1, 0.05, pct)}
+            {range("starFade", "Star horizon fade", "Width of the fade of the stars towards the Earth's limb (0 = no fade)", 0, 3, 0.05, pct)}
+            {range("auroraBright", "Aurora brightness", "Brightness of the auroras (realistic look)", 0, 3, 0.05, pct)}
+            {range("sunsetGlow", "Sunset glow", "Orange glow of the limb towards the Sun at sunrise / sunset", 0, 2, 0.05, pct)}
+            {range("limbStrength", "Atmosphere limb", "Strength of the atmosphere glow and haze at the limb", 0, 2, 0.05, pct)}
+          </div>
+          <div>
+            <h5>SATELLITE LOOK</h5>
+            <label className="set-row" title="Colour of the satellite's PCB panels (visual only; the front picture keeps its own colours)">
+              <span className="set-lab">Body colour</span>
+              <input type="color" value={S.bodyColor} onChange={(e) => setSettings({ bodyColor: e.target.value })} />
+              <span className="num">{S.bodyColor}</span>
+            </label>
+            {range("cellGloss", "Cell gloss", "How glossy the solar cells are (how strongly they catch the Sun); 0 = matte like the PCB", 0, 2, 0.05, pct)}
+            {range("flareStrength", "Lens flare", "Strength of the lens flare (Satellite view; turn it off under Graphics)", 0, 2, 0.05, pct)}
+            {range("ledBright", "LED brightness", "Brightness of the status LEDs in the cinematic", 0, 3, 0.05, pct)}
+          </div>
+        </div>}
+      </section>
     </div>,
     document.body,
   );

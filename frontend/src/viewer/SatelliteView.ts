@@ -93,6 +93,7 @@ export class SatelliteView implements ViewController {
   // phase 12: ghost of the estimated attitude (translucent copy) with its 3-sigma cone about +Z
   private ghost = new THREE.Group();
   private overlays: THREE.Object3D[] = [];
+  private bodyLook = "";
   private cleanSaved: Map<THREE.Object3D, boolean> | null = null;
   private ghostSrc: SatModel | null = null;
   private ghostMat = new THREE.MeshBasicMaterial({ color: 0x5ad1e6, transparent: true, opacity: 0.16, depthWrite: false });
@@ -333,6 +334,9 @@ export class SatelliteView implements ViewController {
     if (frontTex.state !== this.frontState) { this.frontState = frontTex.state; this.geomRev = -1; }
     let rev = 0;
     for (const p of store.params.values()) if (GEOM_ENTITIES.test(p.entity)) rev = Math.max(rev, p.rev);
+    // phase 26: the body colour and cell gloss are baked into the model's textures: rebuild when they change
+    const look = `${store.settings.bodyColor}|${store.settings.cellGloss}`;
+    if (look !== this.bodyLook) { this.bodyLook = look; this.geomRev = -1; }
     if (rev === this.geomRev && this.model) return;
     this.geomRev = rev;
     if (this.model) this.root.remove(this.model.group);
@@ -591,6 +595,7 @@ export class SatelliteView implements ViewController {
       if (p.z < 1 && Math.abs(p.x) < 1.4 && Math.abs(p.y) < 1.4) {
         this.occRay.set(cam, sunW.sub(cam).normalize());
         this.occRay.far = 1e4;
+        this.occRay.camera = this.camera;   // phase 26 fix: sprites in the model (heater mark) need it for the ray test
         const hits = this.occRay.intersectObject(this.model.group, true).filter((h) => (h.object as THREE.Mesh).isMesh && h.object.visible && !h.object.userData.isEdge);
         this.occHit = hits.length ? 1 : 0;
       }
@@ -605,7 +610,8 @@ export class SatelliteView implements ViewController {
     const frac = tm1("env.sun_fraction");
     const ahead = sunW.dot(this.camera.getWorldDirection(new THREE.Vector3())) > 0;
     const off = Math.hypot(p.x, p.y);
-    const k = (ahead && isFinite(frac) && frac > 0.05 ? frac * Math.max(0, 1 - Math.max(0, off - 0.9) / 0.6) : 0) * (1 - this.sky.sunBlocked);   // phase 25: not behind the satellite
+    const k = (ahead && isFinite(frac) && frac > 0.05 ? frac * Math.max(0, 1 - Math.max(0, off - 0.9) / 0.6) : 0) * (1 - this.sky.sunBlocked)   // phase 25: not behind the satellite
+      * (store.settings.flareStrength ?? 1);                                                                      // phase 26: Lens flare
     this.flare.visible = k > 0.01;
     if (!this.flare.visible) return;
     const d = 10, th = Math.tan((this.camera.fov * Math.PI) / 360);
@@ -616,7 +622,7 @@ export class SatelliteView implements ViewController {
       sp.position.set(p.x * t * d * th * this.camera.aspect, p.y * t * d * th, -d);
       const sz = (sp.userData.size as number) * d * th * 0.25;
       sp.scale.set(sz, sz, 1);
-      (sp.material as THREE.SpriteMaterial).opacity = (sp.userData.op as number) * k;
+      (sp.material as THREE.SpriteMaterial).opacity = Math.min(1, (sp.userData.op as number) * k);
     });
   }
 
@@ -637,7 +643,6 @@ export class SatelliteView implements ViewController {
     const cap = tm1("ops.capturing") > 0.5;
     fx.lens.emissive.setHex(0xffffff);
     fx.lens.emissiveIntensity = cap ? 0.6 + 0.6 * Math.abs(Math.sin(performance.now() / 70)) : 0;
-    fx.led.visible = tm1("ops.compressing") > 0.5 && Math.floor(performance.now() / 300) % 2 === 0;
     fx.heater.visible = store.settings.viewIcons && tm1("thermal.heater_on") > 0.5;   // phase 25: part of COMPONENT ICONS
   }
 

@@ -1175,11 +1175,11 @@ export class LaunchCinematic {
       // phase 25: one sweep from ahead of the stack, round in front of the pod and over its door (the
       // 180-degree roll for upright lettering is spread over the whole sweep, see step())
       [39, () => podC.clone().add(V(0.9, 0.7, 1.4)), () => podC, 30],
-      [45.4, () => doorW.clone().add(V(0.16, 0.5, 0.5)), () => doorW, 24],
-      [47.4, () => doorW.clone().add(V(0.12, 0.4, 0.28)), () => doorW.clone().add(V(0, -0.03, 0)), 22],
+      [45.4, () => doorW.clone().add(V(0.16, 0.5, 0.5)), () => doorW, 28],   // phase 26: FOV at least 28
+      [47.4, () => doorW.clone().add(V(0.12, 0.4, 0.28)), () => doorW.clone().add(V(0, -0.03, 0)), 28],
       // phase 25: after separation the camera keeps going over SC-1 to the stack's side, the view tilting up
       // from the door to the horizon (no roll back: the camera's up turns to world up on the way)
-      [51.6, () => oursW.clone().add(V(0.1, 0.8, -0.3)), () => oursW, 26],
+      [51.6, () => oursW.clone().add(V(0.1, 0.8, -0.3)), () => oursW, 28],
       [56, () => both().p, () => both().l, 28],
       [PULL_T0, () => both().p, () => both().l, 30],
       [CINE_LEN, () => both().p, () => both().l, 40],
@@ -1308,7 +1308,13 @@ export class LaunchCinematic {
     }
     this.puffs.update(dt);
     // phase 25: LEDs
-    for (const l of this.leds) if (l.period > 0) l.mesh.visible = ((t / l.period + l.phase) % 1) < l.duty;
+    const lb = store.settings.ledBright ?? 1;            // phase 26: LED brightness
+    for (const l of this.leds) {
+      if (l.period > 0) l.mesh.visible = ((t / l.period + l.phase) % 1) < l.duty;
+      const mm = l.mesh.material as THREE.MeshBasicMaterial;
+      if (!mm.userData.base) mm.userData.base = mm.color.clone();
+      mm.color.copy(mm.userData.base as THREE.Color).multiplyScalar(lb);
+    }
     (this.puffs.points.material as THREE.ShaderMaterial).uniforms.scale.value =
       this.renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan((this.cam.fov * Math.PI) / 360));
     // hatches

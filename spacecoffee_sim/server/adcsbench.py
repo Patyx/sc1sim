@@ -57,7 +57,7 @@ def trial(cfg_dir, cfg: dict, seed: int, progress=None, cancel=None, frac0=0.0, 
     ov = dict(cfg.get("overrides", {}))
     ov.update({"mission.seed": int(seed), "att.model": "dynamic", "sc.deployed": True,
                "att.tipoff_rate": math.radians(float(cfg["tipoff_deg_s"]))})
-    if cfg.get("controller") in ("classic", "field_aware"):
+    if cfg.get("controller") in ("cone", "classic", "field_aware"):
         ov["adcs.controller"] = cfg["controller"]
     if setup.startswith("detumble"):
         ov["adcs.mode"] = "detumble"

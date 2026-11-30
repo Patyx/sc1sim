@@ -780,6 +780,51 @@ yourself.
   tiles leaving the GPU stay decoded in RAM (+150) for a quick return.
 * Stars fade out towards the Earth's limb (through the atmosphere) and are weaker in sunlight.
 
+### Phase 26 (A): advanced look settings, SC-1 detail
+
+* **Settings > ADVANCED LOOK** (folded; RESET THESE): Earth surface (coastal water detection, city lights,
+  twilight band, cloud shadows, cloud brightness, lightning), sky and atmosphere (stars at night and in
+  sunlight, the stars' horizon fade, aurora brightness, sunset glow, atmosphere limb), satellite look (body
+  colour, cell gloss, lens flare, LED brightness). The coastal water slider loosens the colour test for water
+  (muddy, greener, brighter coastal seas) with softer edges, so patchy shallow seas no longer form stair-steps.
+* SC-1 model (visual only; the config is unchanged): bottom plate drawn 4 mm wider each side in X and 2 mm in
+  Z; 8 equal cells underneath (2 x 4); detailed end stops (chamfer, screws, microswitch with lever and roller);
+  wing cell texture turned 90 degrees; 4-turn coil round the VAT cathode; 4 x 4 mm sun sensor near the top-right
+  corner of Z+; two torsion springs per hinge with legs soldered to the side panel and the wing; corner screws.
+* Cinematic: the closest shots no longer go below a 28 degree field of view.
+* Phase 26 B (visual only): the body is drawn as the real 50 mm cube (config: 55 mm thermal cube) and the wings
+  50 x 50 mm; bottom plate per the user's sketch (two microswitch end stops, 7 x 12 x 6 mm, 5 mm in from the
+  front corners, with a flush screw, 3 solder pins and a lever ending in a bent roller; 8 equal cells: 2 at the
+  front, 3 rows of 2 behind; 4 plate screws); torsion springs at the very ends of the hinges, legs flush on the
+  PCB faces; no photodiode. Coastal water slider up to 200 %. Phase 26 C: the solar cells are raised parts (1.2 mm) on
+  every face and on both sides of the wings (the board textures no longer show cells, so the plate's inner side is
+  plain); X+ / X- side panels restored; camera lens 10 % smaller and 1.4 mm higher (clear of the plate); fix: the
+  Sun-occlusion ray test no longer throws on the heater sprite.
+* Phase 26 D: Settings > ADVANCED LOOK > Ocean from coastlines (on by default): the Map view's Natural Earth
+  coastlines become a 4096 x 2048 sea mask (blurred to a ~30 km coastal strip); open sea is always water, land never
+  (so inland lakes other than the Caspian get no ocean shading), and only the strip uses the Coastal water colour test,
+  whose slider now goes to 300 %. Model: stowed wings open 5 degrees at the hinge; the stowed antenna tapes wrap wider
+  (clear of the wings and of the VAT ring at the back); 4 corner screws on the Z+ panel; end stop screws have a hex
+  socket (flush) instead of a slot.
+* Phase 26 E: end stop rollers as tall as the lever (3 mm) and curled inwards; the antenna tape lies flat on the Z+
+  face, stowed and deployed (bolted flush); thicker copper VAT anode with a thinner ceramic ring (cathode unchanged);
+  a little less blur behind translucent panels, settings panel more transparent. Fix: tiled Earth tiles have skirts
+  (edges repeated just below the surface), so the hairline cracks where tiles of different levels meet no longer let
+  the atmosphere glow shell show through as a thin line.
+* Phase 26 F: the blinking green OBC LED (drawn through the shell) is gone. The Camera view is a clean render (no
+  ground station label or link line). Exposure bar at the top middle of the Camera view: AUTO / MANUAL; MANUAL starts
+  from the ISO and shutter auto uses at that moment, the slider sets camera.shutter in 1/3 stops, and the view is
+  drawn as much brighter / darker as the picture would be against auto (/api/camera/now gives vs_auto).
+* Phase 26 G: Settings > Camera exposure controls (off by default) shows the exposure bar and the ISO / shutter /
+  exposure rows; off, the view is drawn at the auto exposure. ADCS: new hold-mode controller `cone` (now the default;
+  classic / field_aware / soft / predictive kept): the auto-mode law for level_hold, prograde and retrograde. One
+  rotation is left free (level_hold: the heading, taken from the level antenna X; prograde / retrograde: the roll about
+  Z), the torquers correct only beyond half of `adcs.hold_cone` (15 deg), gain `adcs.ax_gain`. 3-orbit runs (tip-off
+  1 deg/s, random start, seeds 1-3): level_hold primary-axis error median 9-11 deg, p90 18-22, max 22-41, no excursion
+  past 45 deg (classic, seed 3: p90 75, 7 excursions); prograde / retrograde median 9-16, p90 32-39, max 52-79, 1-2
+  excursions past 45 deg per 3 orbits, mostly with the needed rotation inside the field deadzone at high latitude
+  (classic: median 93-126 deg, did not hold). Auto (reference): median 9, p90 18, max 24.
+
 ## Repository layout
 
 ```

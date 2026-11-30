@@ -48,42 +48,8 @@ async function drawTexture(): Promise<HTMLCanvasElement> {
         prev = lon;
       });
     };
-    // phase 6 fix: land polygons crossing the antimeridian were split into open pieces that
-    // the fill closed with straight chords; with one even-odd fill over all polygons those
-    // chords inverted land/ocean in strips. Now each ring is unwrapped to continuous longitude,
-    // a ring that circles a pole (Antarctica) is closed along that pole, and each polygon is
-    // filled on its own, drawn at -360 / 0 / +360 so the parts past the edge wrap round.
-    const ringPath = (ring: Ring, shift: number) => {
-      const pts: [number, number][] = [];
-      let off = 0, prev = ring[0][0];
-      for (const [lon, lat] of ring) {
-        if (lon - prev > 180) off -= 360;
-        else if (lon - prev < -180) off += 360;
-        prev = lon;
-        pts.push([lon + off, lat]);
-      }
-      const drift = pts[pts.length - 1][0] - pts[0][0];
-      if (Math.abs(drift) > 180) {          // circles a pole: close along it
-        const pole = pts.reduce((a, p) => a + p[1], 0) < 0 ? -90 : 90;
-        pts.push([pts[pts.length - 1][0], pole], [pts[0][0], pole]);
-      }
-      pts.forEach(([lon, lat], i) => (i ? g.lineTo(X(lon + shift), Y(lat)) : g.moveTo(X(lon + shift), Y(lat))));
-      g.closePath();
-    };
     g.fillStyle = "#3a6458";
-    const feats = "features" in land ? land.features : [land];
-    for (const f of feats) {
-      const geom = f.geometry;
-      if (!geom) continue;
-      const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
-      for (const poly of polys as Ring[][]) {
-        for (const shift of [-360, 0, 360]) {
-          g.beginPath();
-          for (const ring of poly) ringPath(ring, shift);
-          g.fill("evenodd");
-        }
-      }
-    }
+    fillLand(g, land, X, Y);   // phase 6 antimeridian / pole fix, now shared (fillLand)
     (window as unknown as { __mapCanvas?: HTMLCanvasElement }).__mapCanvas = cv; // debug hook (map texture)
     // phase 15: borders and coastlines are vector lines on the globe (borderLines), always sharp
     void drawRing;
@@ -91,6 +57,92 @@ async function drawTexture(): Promise<HTMLCanvasElement> {
     console.warn("world-atlas not available, plain globe", e);
   }
   return cv;
+}
+
+/** Fills the land polygons with g's fillStyle. Phase 6 fix: land polygons crossing the antimeridian were split
+ *  into open pieces that the fill closed with straight chords; with one even-odd fill over all polygons those
+ *  chords inverted land/ocean in strips. Now each ring is unwrapped to continuous longitude, a ring that circles
+ *  a pole (Antarctica) is closed along that pole, and each polygon is filled on its own, drawn at -360 / 0 / +360
+ *  so the parts past the edge wrap round. (phase 26: shared with the coastline ocean mask) */
+function fillLand(g: CanvasRenderingContext2D, land: ReturnType<typeof feature>, X: (lon: number) => number, Y: (lat: number) => number) {
+  const ringPath = (ring: Ring, shift: number) => {
+    const pts: [number, number][] = [];
+    let off = 0, prev = ring[0][0];
+    for (const [lon, lat] of ring) {
+      if (lon - prev > 180) off -= 360;
+      else if (lon - prev < -180) off += 360;
+      prev = lon;
+      pts.push([lon + off, lat]);
+    }
+    const drift = pts[pts.length - 1][0] - pts[0][0];
+    if (Math.abs(drift) > 180) {          // circles a pole: close along it
+      const pole = pts.reduce((a, p) => a + p[1], 0) < 0 ? -90 : 90;
+      pts.push([pts[pts.length - 1][0], pole], [pts[0][0], pole]);
+    }
+    pts.forEach(([lon, lat], i) => (i ? g.lineTo(X(lon + shift), Y(lat)) : g.moveTo(X(lon + shift), Y(lat))));
+    g.closePath();
+  };
+  const feats = "features" in land ? land.features : [land];
+  for (const f of feats) {
+    const geom = f.geometry;
+    if (!geom) continue;
+    const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
+    for (const poly of polys as Ring[][]) {
+      for (const shift of [-360, 0, 360]) {
+        g.beginPath();
+        for (const ring of poly) ringPath(ring, shift);
+        g.fill("evenodd");
+      }
+    }
+  }
+}
+
+/** phase 26: Settings > ADVANCED LOOK > Ocean from coastlines. Sea fraction (1 = open sea, 0 = land) from the
+ *  same Natural Earth coastlines as the Map view, 4096 x 2048, blurred into a ~30 km coastal strip. The
+ *  realistic shader treats open sea as water, land as never water, and leaves the strip to the colour test. */
+const MASK = { value: null as THREE.Texture | null };
+const MASK_ON = { value: 0 };
+let maskJob: Promise<void> | null = null;
+function landMask() {
+  if (maskJob) return;
+  maskJob = (async () => {
+    const W = 4096, H = 2048, R = 3;
+    const cv = document.createElement("canvas");
+    cv.width = W; cv.height = H;
+    const g = cv.getContext("2d", { willReadFrequently: true })!;
+    g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+    const topo = (await import("world-atlas/countries-50m.json")).default as unknown as Topology;
+    g.fillStyle = "#000";
+    fillLand(g, feature(topo, topo.objects.land as GeometryCollection), (lon) => ((lon + 180) / 360) * W, (lat) => ((90 - lat) / 180) * H);
+    const px = g.getImageData(0, 0, W, H).data;
+    // separable box blur (wraps in longitude, clamps at the poles); rows flipped so v = 1 is north
+    const a = new Float32Array(W * H), b = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) a[i] = px[i * 4] / 255;
+    for (let y = 0; y < H; y++) {
+      const o = y * W;
+      let s = 0;
+      for (let k = -R; k <= R; k++) s += a[o + ((k + W) % W)];
+      for (let x = 0; x < W; x++) {
+        b[o + x] = s / (2 * R + 1);
+        s += a[o + ((x + R + 1) % W)] - a[o + ((x - R + W) % W)];
+      }
+    }
+    const out = new Uint8Array(W * H);
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let k = -R; k <= R; k++) s += b[Math.min(H - 1, Math.max(0, k)) * W + x];
+      for (let y = 0; y < H; y++) {
+        out[(H - 1 - y) * W + x] = Math.round((s / (2 * R + 1)) * 255);
+        s += b[Math.min(H - 1, y + R + 1) * W + x] - b[Math.max(0, y - R) * W + x];
+      }
+    }
+    const t = new THREE.DataTexture(out, W, H, THREE.RedFormat, THREE.UnsignedByteType);
+    t.wrapS = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    MASK.value = t;
+  })().catch((e) => console.warn("coastline mask not available", e));
 }
 
 const vert = /* glsl */ `
@@ -106,6 +158,7 @@ const frag = /* glsl */ `
 uniform sampler2D map;
 uniform vec3 sunDir;
 uniform float amb;
+uniform vec4 lookE;
 varying vec2 vUv;
 varying vec3 vNormalW;
 void main() {
@@ -119,7 +172,7 @@ void main() {
   vec3 col = mix(nightCol, dayCol, day);
   // phase 16: twilight band along the terminator (sun just above / below the horizon)
   float tw = exp(-pow((d + 0.02) / 0.07, 2.0));
-  col += vec3(0.42, 0.27, 0.16) * tw * 0.07;     // phase 25: weaker and less orange
+  col += vec3(0.42, 0.27, 0.16) * tw * 0.07 * lookE.z;     // phase 25: weaker and less orange; phase 26: Twilight
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -130,6 +183,8 @@ const atmoFrag = /* glsl */ `
 uniform vec3 sunDir;
 uniform float dmax;
 uniform float sunset;
+uniform vec4 lookC;
+uniform float lookA;
 varying vec3 vNormalW;
 varying vec3 vView;
 varying vec3 vWorld;
@@ -145,8 +200,8 @@ void main() {
   // phase 16: the limb glows orange over the twilight zone
   vec3 c = mix(vec3(0.30, 0.65, 0.90), vec3(1.0, 0.62, 0.38), exp(-pow((sd + 0.05) / 0.16, 2.0)) * 0.4);   // phase 25: less orange
   // phase 25: sunrise / sunset: the limb towards the Sun turns orange (forward scattering)
-  c = mix(c, vec3(1.0, 0.55, 0.25), sunset * 0.6 * pow(max(dot(dv, normalize(sunDir)), 0.0), 3.0));
-  gl_FragColor = vec4(c * rim * (0.12 + 0.88 * lit), rim * (0.15 + 0.6 * lit));
+  c = mix(c, vec3(1.0, 0.55, 0.25), clamp(sunset * 0.6 * lookC.w, 0.0, 1.0) * pow(max(dot(dv, normalize(sunDir)), 0.0), 3.0));
+  gl_FragColor = vec4(c * rim * (0.12 + 0.88 * lit), rim * (0.15 + 0.6 * lit)) * lookA;
 }`;
 const atmoVert = /* glsl */ `
 varying vec3 vNormalW;
@@ -205,6 +260,11 @@ const OCEAN = { value: 2 };
 const GLINT = { value: 1 };
 /** phase 25: blue-white atmospheric haze over the realistic Earth (0 = off, 1 = default) */
 const HAZE = { value: 1 };
+/** phase 26: Settings > ADVANCED LOOK. LOOK_E: coastal water (0 strict .. 1 loose), city lights, twilight, cloud
+ *  shadows. LOOK_C: cloud brightness, lightning (0/1), aurora brightness, sunset glow. LOOK_A: limb strength. */
+const LOOK_E = { value: new THREE.Vector4(0.5, 1, 1, 1) };
+const LOOK_C = { value: new THREE.Vector4(1, 1, 1, 1) };
+const LOOK_A = { value: 1 };
 /** phase 25: sunrise / sunset seen from the viewer (0..1): the limb towards the Sun turns orange */
 const SUNSET = { value: 0 };
 export function setSunset(k: number) { SUNSET.value = k; }
@@ -339,6 +399,9 @@ uniform float time;
 uniform float sunGain;
 uniform float amb;
 uniform vec3 sunDir;
+uniform vec4 lookE;
+uniform sampler2D landMask;
+uniform float maskOn;
 varying vec2 vUv;
 varying vec3 vNormalW;
 void main() {
@@ -355,13 +418,22 @@ void main() {
   // phase 25: water from the day colour (blue-dominant and dark; excludes ice, cloud, land)
   float lum = dot(tx, vec3(0.2126, 0.7152, 0.0722));
   float blu = (tx.b - max(tx.r, 0.9 * tx.g)) / (tx.b + 1e-3);
-  float water = smoothstep(0.12, 0.40, blu) * (1.0 - smoothstep(0.10, 0.30, lum));
+  // phase 26: Coastal water (lookE.x): 0 = the old strict test; higher also takes in greener, muddier and
+  // brighter coastal water, with softer edges, so the source map's patchy shallow seas no longer turn into
+  // stair-steps of "water" and "not water"
+  float wl = lookE.x;
+  float water = smoothstep(mix(0.12, -0.28, wl), mix(0.40, 0.30, wl), blu) * (1.0 - smoothstep(mix(0.10, 0.16, wl), mix(0.30, 0.44, wl), lum));
+  // phase 26: Ocean from coastlines: open sea is always water, land never; the coastal strip keeps the colour test
+  if (maskOn > 0.5) {
+    float m = texture2D(landMask, vUv).r;
+    water = mix(water, 1.0, smoothstep(0.8, 0.97, m)) * smoothstep(0.03, 0.2, m);
+  }
   vec3 dc = tx * mix(1.0, ocean, water) * (0.18 + 1.0 * max(d, 0.0)) * sunGain;
   // light scattered in the water and the air above it: Blue Marble oceans are near black (sRGB ~2,5,20)
   dc += water * vec3(0.020, 0.055, 0.130) * max(ocean - 1.0, 0.0) * (0.25 + 0.75 * max(d, 0.0)) * day * sunGain;
   // phase 13: cloud shadows on the ground (the cloud layer, nudged away from the Sun)
   float cs = hasClouds * smoothstep(0.35, 0.8, texture2D(cloudMap, vUv + vec2(time * 2.0e-6 - 0.0015, 0.0)).r);
-  dc *= 1.0 - 0.4 * cs;    // phase 25: a little more visible
+  dc *= 1.0 - clamp(0.4 * lookE.w, 0.0, 0.95) * cs;    // phase 25: a little more visible; phase 26: Cloud shadows
   // phase 25: sun glint on the water (sharp core + wide sheen, Fresnel-weighted)
   vec3 V = normalize(cameraPosition - vPosW);
   vec3 H = normalize(L + V);
@@ -374,8 +446,8 @@ void main() {
   // phase 25: weaker and less orange again
   dc *= mix(vec3(1.0, 0.88, 0.79), vec3(1.0), smoothstep(0.0, 0.12, d));
   float tw = exp(-pow((d + 0.03) / 0.06, 2.0));
-  vec3 twc = vec3(0.42, 0.27, 0.16) * tw * 0.022 * sunGain;
-  vec3 nc = hasNight * texture2D(nightMap, nUV).rgb * 0.75 * (1.0 - smoothstep(-0.15, 0.05, d));   // phase 25: city lights weaker
+  vec3 twc = vec3(0.42, 0.27, 0.16) * tw * 0.022 * sunGain * lookE.z;
+  vec3 nc = hasNight * texture2D(nightMap, nUV).rgb * 0.75 * lookE.y * (1.0 - smoothstep(-0.15, 0.05, d));   // phase 25: city lights weaker; phase 26: City lights
   vec3 dn = tx * 0.035 * amb * (1.0 - day);     // night ground: Settings > Night Earth
   // phase 25: the oceans are near black in the day map, so scaling it did nothing there: a light-blue wash
   // with the same slider, stronger on water
@@ -429,6 +501,7 @@ uniform sampler2D cloudMap;
 uniform vec3 sunDir;
 uniform float time;
 uniform float layer;
+uniform vec4 lookC;
 varying vec2 vUv;
 varying vec3 vNormalW;
 varying vec3 vPos;
@@ -447,19 +520,19 @@ void main() {
     float det = n * 0.65 + n2 * 0.35;
     float c = smoothstep(0.30, 0.78, c0 * (0.55 + 0.9 * det));
     c *= 1.0 - 0.7 * core;
-    vec3 col = sunc * lit * (0.88 + 0.16 * det);
+    vec3 col = sunc * lit * (0.88 + 0.16 * det) * lookC.x;   // phase 26: Cloud brightness
     gl_FragColor = vec4(col, c * 0.94);
   } else {
     float n = fbm(vPos * 160.0 - vec3(0.0, time * 0.003, 0.0));
     float c = smoothstep(0.45, 0.85, c0 * (0.7 + 0.6 * n)) * (0.35 + 0.65 * core);
-    vec3 col = vec3(0.50, 0.53, 0.60) * sunc * lit * (0.8 + 0.3 * n);
+    vec3 col = vec3(0.50, 0.53, 0.60) * sunc * lit * (0.8 + 0.3 * n) * lookC.x;
     // lightning: a few cells in the dark cores flash for a moment (night side only, where it shows)
     vec3 cell = floor(vPos * 260.0);
     float tk = floor(time * 2.3);
     float h = hash3(cell + vec3(tk * 1.7, tk * 0.31, 0.0));
     float ph = fract(time * 2.3);
     float fl = step(0.9965, h) * core * exp(-ph * 9.0) * (0.6 + 0.4 * step(0.5, fract(ph * 7.0)));
-    fl *= 1.0 - smoothstep(-0.12, 0.02, d);
+    fl *= (1.0 - smoothstep(-0.12, 0.02, d)) * lookC.y;   // phase 26: Lightning on / off
     col += vec3(0.75, 0.82, 1.0) * fl * 2.5;
     gl_FragColor = vec4(col, max(c * 0.95, fl * 0.85));
   }
@@ -495,7 +568,7 @@ void main() {
   vec3 green = vec3(0.25, 1.0, 0.45), red = vec3(1.0, 0.25, 0.35);
   float poleward = smoothstep(centre - 0.5 * width, centre + width, am);
   vec3 col = layer > 0.5 ? red : mix(green, mix(green, red, 0.35), poleward);
-  float k = (layer > 0.5 ? 0.35 : 1.0) * 0.75;   // phase 25: a little less bright
+  float k = (layer > 0.5 ? 0.35 : 1.0) * 0.75 * lookC.z;   // phase 25: a little less bright; phase 26: Aurora brightness
   gl_FragColor = vec4(col * a * k, a * k);
 }`;
 
@@ -505,6 +578,8 @@ const hazeFrag = /* glsl */ `
 uniform vec3 sunDir;
 uniform float dmax;
 uniform float sunset;
+uniform vec4 lookC;
+uniform float lookA;
 varying vec3 vNormalW;
 varying vec3 vView;
 varying vec3 vWorld;
@@ -517,8 +592,8 @@ void main() {
   float sd = dot(normalize(tp - vCenter), normalize(sunDir));
   float lit = smoothstep(-0.3, 0.35, sd);
   vec3 c = mix(vec3(0.35, 0.62, 1.0), vec3(1.0, 0.64, 0.4), exp(-pow((sd + 0.05) / 0.11, 2.0)) * 0.2);   // phase 16/25: twilight limb (toned down)
-  c = mix(c, vec3(1.0, 0.55, 0.25), sunset * 0.6 * pow(max(dot(dv, normalize(sunDir)), 0.0), 3.0));   // phase 25: sunrise / sunset
-  gl_FragColor = vec4(c * f * lit, f * lit * 0.9);
+  c = mix(c, vec3(1.0, 0.55, 0.25), clamp(sunset * 0.6 * lookC.w, 0.0, 1.0) * pow(max(dot(dv, normalize(sunDir)), 0.0), 3.0));   // phase 25: sunrise / sunset
+  gl_FragColor = vec4(c * f * lit, f * lit * 0.9) * lookA;
 }`;
 
 /** phase 15: country borders and coastlines as 3D line segments just above the surface (ECEF,
@@ -588,11 +663,11 @@ export function makeStars(radius: number, n = 3000, size = 1.6): THREE.Points {
   // phase 25: stars fade out towards the Earth's limb (through the atmosphere): earthC / earthR in world
   // units, set by the view (earthR 0 = off)
   const mat = new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true });
-  const u = { earthC: { value: new THREE.Vector3() }, earthR: { value: 0 } };
+  const u = { earthC: { value: new THREE.Vector3() }, earthR: { value: 0 }, earthF: { value: 1 } };
   mat.userData.limb = u;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
-    sh.vertexShader = "uniform vec3 earthC;\nuniform float earthR;\nvarying float vLimb;\n" + sh.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
+    sh.vertexShader = "uniform vec3 earthC;\nuniform float earthR;\nuniform float earthF;\nvarying float vLimb;\n" + sh.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
       vLimb = 1.0;
       vec3 sw = (modelMatrix * vec4(transformed, 1.0)).xyz;
       vec3 e = earthC - cameraPosition;
@@ -600,7 +675,7 @@ export function makeStars(radius: number, n = 3000, size = 1.6): THREE.Points {
       if (earthR > 0.0 && D > earthR) {
         float alpha = asin(earthR / D);
         float ang = acos(clamp(dot(normalize(sw - cameraPosition), e / D), -1.0, 1.0));
-        vLimb = smoothstep(alpha, alpha + 0.08, ang);
+        vLimb = earthF > 0.0 ? smoothstep(alpha, alpha + 0.08 * earthF, ang) : 1.0;   // phase 26: Star horizon fade
       }`);
     sh.fragmentShader = "varying float vLimb;\n" + sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n  diffuseColor.rgb *= vLimb;");
   };
@@ -612,6 +687,7 @@ export function setStarLimb(stars: THREE.Points, centre: THREE.Vector3, radius: 
   if (!u) return;
   u.earthC.value.copy(centre);
   u.earthR.value = radius;
+  (u as unknown as { earthF: { value: number } }).earthF.value = store.settings.starFade ?? 1;
 }
 
 /** detail: close-up Earth (Satellite / Camera views, start menu, cinematic): switches from the small maps
@@ -626,7 +702,7 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
   const geo = new THREE.SphereGeometry(RE_KM, 160, 80);
   geo.rotateX(Math.PI / 2); // three's +Y pole -> ECEF +Z; lon 0 at +X, lon 90E at +Y
   const mat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: tex }, sunDir: sun, amb: AMB },
+    uniforms: { map: { value: tex }, sunDir: sun, amb: AMB, lookE: LOOK_E },
     vertexShader: vert,
     fragmentShader: frag,
   });
@@ -635,7 +711,7 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
   const atmo = new THREE.Mesh(
     new THREE.SphereGeometry(RE_KM * 1.025, 96, 48),
     new THREE.ShaderMaterial({
-      uniforms: { sunDir: sun, dmax: { value: Math.sqrt(1 - 1 / (1.025 * 1.025)) }, sunset: SUNSET },
+      uniforms: { sunDir: sun, dmax: { value: Math.sqrt(1 - 1 / (1.025 * 1.025)) }, sunset: SUNSET, lookC: LOOK_C, lookA: LOOK_A },
       vertexShader: atmoVert,
       fragmentShader: atmoFrag,
       transparent: true,
@@ -655,7 +731,7 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
   });
   // phase 13: aurora shells (green ~110 km, faint red ~250 km); phase 25: realistic look only
   const auroraMat = (layer: number) => new THREE.ShaderMaterial({
-    uniforms: { sunDir: sun, pole: { value: GM_POLE }, time: TIME, aurora: AURORA, layer: { value: layer } },
+    uniforms: { sunDir: sun, pole: { value: GM_POLE }, time: TIME, aurora: AURORA, layer: { value: layer }, lookC: LOOK_C },
     vertexShader: vertP, fragmentShader: auroraFrag, transparent: true, blending: THREE.AdditiveBlending,
     depthWrite: false, side: THREE.DoubleSide,
   });
@@ -704,7 +780,7 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
       realTextures().then((t) => {
         if (!t.day || real) return;
         const rmat = new THREE.ShaderMaterial({
-          uniforms: { dayMap: { value: t.day }, nightMap: { value: t.night }, hasNight: { value: t.night ? 1 : 0 }, sunDir: sun, sunGain: SUN_GAIN, amb: AMB,
+          uniforms: { dayMap: { value: t.day }, nightMap: { value: t.night }, hasNight: { value: t.night ? 1 : 0 }, sunDir: sun, sunGain: SUN_GAIN, amb: AMB, lookE: LOOK_E, landMask: MASK, maskOn: MASK_ON,
             cloudMap: { value: t.clouds }, hasClouds: { value: t.clouds ? 1 : 0 }, time: TIME, ocean: OCEAN, glint: GLINT, haze: HAZE },
           vertexShader: realVert, fragmentShader: realFrag,
         });
@@ -712,7 +788,7 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
           const cgeo = new THREE.SphereGeometry(RE_KM * r, 128, 64);
           cgeo.rotateX(Math.PI / 2);
           const m = new THREE.Mesh(cgeo, new THREE.ShaderMaterial({
-            uniforms: { cloudMap: { value: t.clouds }, sunDir: sun, time: TIME, layer: { value: layer } }, vertexShader: vertP, fragmentShader: cloudFrag2,
+            uniforms: { cloudMap: { value: t.clouds }, sunDir: sun, time: TIME, layer: { value: layer }, lookC: LOOK_C }, vertexShader: vertP, fragmentShader: cloudFrag2,
             transparent: true, depthWrite: false,
           }));
           m.renderOrder = -layer;                  // lower deck first
@@ -724,7 +800,7 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
         ecef.add(clouds);
         const HS = 1.03;   // haze shell radius / Earth radius
         const haze = new THREE.Mesh(new THREE.SphereGeometry(RE_KM * HS, 96, 48), new THREE.ShaderMaterial({
-          uniforms: { sunDir: sun, dmax: { value: Math.sqrt(1 - 1 / (HS * HS)) }, sunset: SUNSET }, vertexShader: atmoVert, fragmentShader: hazeFrag,
+          uniforms: { sunDir: sun, dmax: { value: Math.sqrt(1 - 1 / (HS * HS)) }, sunset: SUNSET, lookC: LOOK_C, lookA: LOOK_A }, vertexShader: atmoVert, fragmentShader: hazeFrag,
           transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide,
         }));
         root.add(haze);
@@ -747,6 +823,13 @@ export function createEarth(opts: { detail?: boolean } = {}): Earth {
       HAZE.value = store.settings.haze ?? 1;
       TIME.value = performance.now() / 1000;                       // phase 13
       AURORA.value.set(store.settings.aurora ? 1 : 0, store.settings.auroraKp ?? 3);
+      const S = store.settings;                                    // phase 26
+      LOOK_E.value.set(S.waterLoose ?? 0.5, S.cityLights ?? 1, S.twilight ?? 1, S.cloudShadow ?? 1);
+      LOOK_C.value.set(S.cloudBright ?? 1, S.lightning === false ? 0 : 1, S.auroraBright ?? 1, S.sunsetGlow ?? 1);
+      LOOK_A.value = S.limbStrength ?? 1;
+      const wantMask = S.oceanMask !== false && want.realistic;
+      if (wantMask) landMask();
+      MASK_ON.value = wantMask && MASK.value ? 1 : 0;
     },
     setLook,
     updateTiles: (cam, heightPx, maxLevel) => {

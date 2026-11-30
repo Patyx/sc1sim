@@ -105,6 +105,12 @@ def check(c, r, v, R, w_b, sun, t_j2000):
     along = _dot(wm, b)
     w_perp = _norm((wm[0] - along * b[0], wm[1] - along * b[1], wm[2] - along * b[2]))
     S, t, ratio = auto_exposure(L, c)
+    # phase 26F: manual exposure against what auto would give for the same scene (the Camera view draws the
+    # render this much brighter / darker); None when there is no light to compare (keep the last value)
+    vs_auto = 1.0
+    if c["mode"] == "manual":
+        ra = auto_exposure(L, {**c, "mode": "auto"})[2]
+        vs_auto = ratio / ra if L > 0 and ra > 0 else None
     ifov = c["pitch"] / c["focal"]
     smear = w_perp * t / ifov
     problems = []
@@ -121,6 +127,7 @@ def check(c, r, v, R, w_b, sun, t_j2000):
     if out["sun_in_fov"]:
         problems.append("Sun in the field of view")
     out.update(luminance=round(L, 3), iso=round(S), shutter_ms=round(t * 1e3, 4), exposure=round(ratio, 3),
+               vs_auto=None if vs_auto is None else round(vs_auto, 4),
                image_rate_deg_s=round(math.degrees(w_perp), 3), smear_px=round(smear, 2),
                verdict="ok" if not problems else "; ".join(problems), ok=not problems)
     return out

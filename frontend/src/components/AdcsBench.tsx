@@ -146,6 +146,7 @@ function NewTrial({ status, onErr }: { status: Status; onErr: (e: string | null)
       <div className="pp-row">
         <select className="vt-select" value={ctl} onChange={(e) => setCtl(e.target.value)} title="Controller for this trial">
           <option value="current">controller: current ({cur})</option>
+          <option value="cone">controller: cone</option>
           <option value="classic">controller: classic</option>
           <option value="field_aware">controller: field_aware</option>
         </select>
