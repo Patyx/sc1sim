@@ -4,14 +4,29 @@ Single-user ops/engineering simulator for **SpaceCoffee-1**, a PocketQube 1P
 student nanosatellite (Politechnika Śląska, Gliwice). Python core (headless,
 deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
-Click install.bat, after it finishes, run.bat, the frontend opens in a browser.
+## Install and run (Windows, macOS, Linux)
 
-**On a new computer** (Windows 10 / 11, 64-bit, internet needed the first time): run
-**setup.bat**. It finds Python 3.10+ or installs Python 3.12 for the current user (winget,
-otherwise the official python.org installer), then runs install.bat (private `.venv` with
-the requirements; pip comes with Python). After that, start with run.bat. `.venv`, saves and
-research runs are created on that computer; they are not part of an exported copy.
+| | Windows | Linux | macOS |
+|---|---|---|---|
+| Setup (once; again to repair or update) | `setup.bat` | `./setup.sh` | `Setup.command` |
+| Start (browser opens when ready) | `run.bat` | `./run.sh` | `Run.command` |
+| Rebuild the interface (Node.js 18+) | `build.bat` | `./build.sh` | `./build.sh` |
+| Portable zip in `export/` | `export.bat` | `./export.sh` | `./export.sh` |
 
+Setup needs internet the first time. It uses [uv](https://docs.astral.sh/uv/): the scripts use
+uv if it is installed, otherwise fetch it into `.tools/` (nothing system-wide, PATH unchanged).
+uv then provides Python 3.12 (an installed one, or a private copy in `.tools/python`) and
+creates `.venv` with the exact package versions in `uv.lock`. Setup also downloads the
+tiled-Earth imagery (56 MB, GitHub release `tiles-v1`, checksum in `assets/tiles.json`) into
+`assets/tiles`; without it the classic Earth maps are used. Each start checks the packages
+against `uv.lock` (instant when nothing changed), uses the next free port if 8000 is taken,
+and writes its output to `logs/run-<date>.txt` (last 10 kept).
+
+All the logic is in `launcher.py` (`setup`, `run [--port N] [--no-browser] [--paused]`,
+`build`, `export`, `tiles [--force]`, `clean`); the script files only find or fetch uv.
+macOS: a downloaded copy may need right-click > Open on the `.command` files the first time
+(or `chmod +x *.command *.sh`). Linux needs `curl` or `wget` for the first setup.
+`requirements.txt` stays for plain pip (`python -m pip install -r requirements.txt`).
 
 Node.js is **not** needed to run: the built frontend is committed in `frontend/dist`.
 
@@ -545,7 +560,7 @@ yourself.
 * Textures found by name stem in any format / size (`spacecoffee_sim/textures.py`); the day
   map is now `assets/Daylight_topo_8192x4096.avif` (1.75 MB instead of 11.2 MB; the original
   JPG can stay, it is no longer used).
-* **export.bat** (`scripts/export_zip.py`): builds `export/SpaceCoffee-1_Simulator_<date>.zip`
+* **export.bat** (phase 27: `export.sh` on Linux / macOS too; `scripts/export_zip.py`): builds `export/SpaceCoffee-1_Simulator_<date>.zip`
   with only the current frontend bundle and, per texture, the file the app uses.
 
 ### Phase 25: ADCS modes and parameter sweeps

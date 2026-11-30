@@ -1,0 +1,4 @@
+# phase 27: line endings per platform (cmd.exe needs CRLF, sh needs LF)
+*.bat     text eol=crlf
+*.sh      text eol=lf
+*.command text eol=lf

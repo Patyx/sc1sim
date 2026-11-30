@@ -22,7 +22,7 @@ Main goals, in the owner's words: energy budget, thermals, ADCS dynamics, link b
 
 Windows machine; the code lives in `C:\Obsidian\Projects\a_SATELLITE\Claude\Simulator App\Code`.
 
-- `install.bat` creates `.venv` and installs `requirements.txt` (avoids the wrong-Python pip problem he hit early on).
+- Phase 27: `setup.bat` / `setup.sh` / `Setup.command` (install.bat merged in) fetch uv if needed, which provides Python 3.12 and `.venv` from `uv.lock`; logic in `launcher.py`. (Before: install.bat with pip, to avoid the wrong-Python pip problem he hit early on.)
 - `run.bat` starts the server and opens http://localhost:8000. (`python -m spacecoffee_sim` underneath; `--bench` prints ticks/s.)
 - The frontend is prebuilt in `frontend/dist` and committed, so only Python is needed to run. Rebuild with `cd frontend && npm install && npm run build` and commit `dist` after any frontend change.
 - `index.html` is served with no-cache headers so a normal refresh picks up a new build (stale builds were a past problem).

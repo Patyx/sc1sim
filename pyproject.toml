@@ -1,0 +1,21 @@
+# SpaceCoffee-1 simulator: Python environment for uv (phase 27). setup / run scripts call
+# "uv sync", which creates .venv with the pinned versions from uv.lock. requirements.txt is
+# kept for anyone who prefers plain pip.
+[project]
+name = "sc1sim"
+version = "26.0"
+description = "SpaceCoffee-1 real-time 3D digital twin simulator"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.23",
+    "PyYAML>=6.0",
+    "fastapi>=0.100",
+    "uvicorn>=0.23",
+    "websockets>=11",
+]
+
+[dependency-groups]
+dev = ["pytest>=7"]
+
+[tool.uv]
+package = false

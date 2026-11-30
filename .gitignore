@@ -20,3 +20,10 @@ calibration/
 
 # exported copies (setup.bat / zip for other computers)
 export/
+
+# phase 27: uv (and the Python it fetches), run logs, tiles (downloaded from the GitHub release)
+.tools/
+logs/
+assets/tiles/
+assets/tiles.new/
+assets/tiles-*.zip

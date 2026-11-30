@@ -3,7 +3,8 @@
     python scripts/export_zip.py [output.zip]
 
 Default output: export/SpaceCoffee-1_Simulator_<YYYY-MM-DD>.zip, one top-level folder
-"SpaceCoffee-1 Simulator". On the other computer: unzip, run setup.bat, then run.bat.
+"SpaceCoffee-1 Simulator". On the other computer: unzip, run setup, then run (.bat on Windows,
+.sh on Linux, .command on macOS).
 
 Included: the code, config, docs, tests, scripts, the .bat files, the frontend sources and
 the CURRENT built frontend only (frontend/dist/assets keeps old bundles from earlier builds;
@@ -27,7 +28,11 @@ from spacecoffee_sim import textures  # noqa: E402  (stdlib only)
 
 TOP = "SpaceCoffee-1 Simulator"
 INCLUDE_DIRS = ("spacecoffee_sim", "config", "docs", "tests", "scripts", "presets")
-INCLUDE_FILES = ("README.md", "requirements.txt", "setup.bat", "install.bat", "run.bat", "export.bat", ".gitignore")
+INCLUDE_FILES = ("README.md", "requirements.txt", ".gitignore", ".gitattributes",
+                 # phase 27: uv launcher + wrappers for Windows, Linux and macOS
+                 "launcher.py", "pyproject.toml", "uv.lock", ".python-version",
+                 "setup.bat", "run.bat", "build.bat", "export.bat",
+                 "setup.sh", "run.sh", "build.sh", "export.sh", "Setup.command", "Run.command")
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".git", ".venv", "venv"}
 SKIP_SUFFIX = {".pyc", ".pyo"}
 
@@ -63,8 +68,10 @@ def asset_files() -> list[Path]:
     out = list(dict.fromkeys(p for k in textures.TEXTURES if (p := textures.find(a, k)) is not None))   # day / day_low may be one file
     if (a / "model").is_dir():
         out += list(walk(a / "model"))
-    if (a / "tiles" / "manifest.json").is_file():       # phase 25: tiled Earth
-        out += [p for p in walk(a / "tiles") if p.suffix in (".avif", ".json")]
+    if (a / "tiles" / "manifest.json").is_file():       # phase 25: tiled Earth (kept: the zip works offline)
+        out += [p for p in walk(a / "tiles") if p.suffix in (".avif", ".json") or p.name == ".version"]
+    if (a / "tiles.json").is_file():                     # phase 27: where setup downloads the tiles from
+        out.append(a / "tiles.json")
     return out
 
 
@@ -88,7 +95,13 @@ def main() -> None:
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p in files:
             rel = p.relative_to(ROOT).as_posix()
-            z.write(p, f"{TOP}/{rel}")
+            if p.suffix in (".sh", ".command"):     # phase 27: executable on macOS / Linux even when zipped on Windows
+                zi = zipfile.ZipInfo.from_file(p, f"{TOP}/{rel}")
+                zi.external_attr = (0o100755 & 0xFFFF) << 16
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(zi, p.read_bytes(), compresslevel=9)
+            else:
+                z.write(p, f"{TOP}/{rel}")
             total += p.stat().st_size
     tmp.replace(out)
     print(f"{len(files)} files, {total / 1e6:.1f} MB -> {out} ({out.stat().st_size / 1e6:.1f} MB)")

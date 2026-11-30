@@ -1,16 +1,11 @@
 @echo off
-rem SpaceCoffee-1 simulator: start the server and open the UI in the browser.
+rem SpaceCoffee-1 simulator: start the simulator; the browser opens when it is ready (close this window to stop).
+rem All the work is in launcher.py; this only finds or fetches uv first (scripts\uv.bat).
+setlocal
 cd /d "%~dp0"
-
-if not exist ".venv\Scripts\python.exe" (
-    echo First run: setting up the Python environment ...
-    call install.bat
-    if errorlevel 1 exit /b 1
-)
-
-rem Open the browser a few seconds after the server starts.
-start "" cmd /c "timeout /t 5 /nobreak >nul & start http://localhost:8000"
-
-echo Starting simulator on http://localhost:8000  (close this window to stop)
-".venv\Scripts\python.exe" -m spacecoffee_sim
-pause
+call "%~dp0scripts\uv.bat"
+if errorlevel 1 (pause & exit /b 1)
+"%SC1_UV%" run --no-project --python 3.12 --quiet "%~dp0launcher.py" run %*
+set "RC=%errorlevel%"
+if not "%RC%"=="0" pause
+exit /b %RC%
