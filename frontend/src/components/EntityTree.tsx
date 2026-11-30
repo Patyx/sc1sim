@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { select, store, useVersion } from "../lib/store";
+import { selectAndShow, store, useVersion } from "../lib/store";
 import type { Entity } from "../lib/types";
 
 const GLYPH: Record<string, string> = {
@@ -34,7 +34,7 @@ function Node({ e, kids, depth }: { e: Entity; kids: Map<string | null, Entity[]
   return (
     <div>
       <div className={"tree-row" + (sel ? " sel" : "") + (hov ? " hov" : "")} style={{ paddingLeft: 6 + depth * 12 }}
-        onClick={() => select(e.id)}>
+        onClick={() => selectAndShow(e.id)}>
         <span className="twisty" onClick={(ev) => { ev.stopPropagation(); setOpen(!open); }}>
           {children.length ? (open ? "▾" : "▸") : ""}
         </span>

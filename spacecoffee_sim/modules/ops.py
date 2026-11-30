@@ -14,6 +14,9 @@ lists them.
 from __future__ import annotations
 
 import math
+from collections import deque
+from ..physics.astro import MU, RE                                   # phase 21: apogee
+R_MEAN = 6371008.8          # m, Earth's mean radius (IUGG); phase 23: apogee reference
 
 import numpy as np
 
@@ -21,12 +24,17 @@ from ..core.clock import j2000s_to_iso
 from ..core.module import SimModule
 from ..ops.beta import day_night, eclipse_fraction_now
 from ..ops.images import save_frame
-from ..ops.defs import (MODE_IDS, MODE_NAME, Command, command_defs, parse_mode_table,
+from ..physics import camera as cam                                  # phase 12
+from ..physics.attmath import q_to_dcm
+from ..ops.defs import (SIM_COMMANDS, MODE_IDS, MODE_NAME, Command, command_defs, parse_mode_table,
                         validate_args)
 
 M = {m: i for i, m in enumerate(MODE_IDS)}
 DEPLOY_ELEMENTS = ("wing.xp", "wing.xm", "antenna")
 HISTORY = 200            # finished commands kept in the schedule list
+
+
+CAM_PARAMS = ('focal_length', 'pixel_pitch', 'res_h', 'res_v', 'f_number', 'exposure_mode', 'iso', 'shutter', 'iso_min', 'iso_max', 'ae_shutter_max', 'shutter_min', 'shutter_max', 'scene_albedo', 'sun_illuminance', 'night_luminance', 'under_exposure', 'over_exposure', 'smear_max')
 
 
 class OpsModule(SimModule):
@@ -35,8 +43,9 @@ class OpsModule(SimModule):
     order = 5
     params_used = ("ops.*", "sc.deploy_timer", "sc.mass", "antenna.burn_retries",
                    "wing.xp.burn_time", "wing.xm.burn_time", "antenna.burn_time",
-                   "vat.impulse_bit", "vat.pulse_rate", "vat.manual",
-                   "radio.q_thumb_kb", "radio.q_hq_kb", "camera.t_capture_*", "camera.t_compress_*")
+                   "vat.impulse_bit", "vat.pulse_rate", "vat.manual", "adcs.auto_thrust", "adcs.auto_thrust_cone",
+                   "radio.q_thumb_kb", "radio.q_hq_kb", "camera.t_capture_*", "camera.t_compress_*",
+                   *(f"camera.{k}" for k in CAM_PARAMS))
 
     # ------------------------------------------------------------ declare
     def declare(self, tm):
@@ -66,8 +75,16 @@ class OpsModule(SimModule):
         self.o_nimg = a("ops.images_onboard", unit="-", desc="Images stored on board, not yet fully downlinked", group=G, entity="camera", truth_only=False)
         # phase 8: coarse step flag, thruster state, day / night lengths
         self.o_coarse = a("ops.coarse_step", unit="-", desc="Coarse time step active (skip or high warp; attitude approximate)", group=G, entity="ops", kind="bool", truth_only=False)
-        self.o_vst = a("ops.vat_state", unit="-", desc="Thruster state: charging = a pulse cycle is in progress (each ops.vat_pulses increment is one firing)",
-                       group=G, entity="vat", kind="enum", enum=["off", "charging"], truth_only=False)
+        self.o_vst = a("ops.vat_state", unit="-", desc="Thruster state: charging = a pulse cycle is in progress (each ops.vat_pulses increment is one firing); waiting = prograde only, thrust axis not aligned",
+                       group=G, entity="vat", kind="enum", enum=["off", "charging", "waiting"], truth_only=False)
+        # phase 21: prograde-only firing and the thruster's effect on the orbit
+        self.o_pgcos = a("ops.vat_prograde_cos", unit="-", desc="cos(angle between the thrust axis +Z and the orbital velocity); 1 = exactly prograde",
+                         group=G, entity=V, truth_only=False)
+        self.o_vorb = a("ops.orbit_speed", unit="km/s", desc="Current orbital speed (inertial)", group=G, entity=V, truth_only=False)
+        self.o_apo = a("ops.orbit_apogee", unit="km", desc="Apogee: highest distance from the Earth's centre reached over the last orbit, minus the Earth's mean radius (6371 km)", group=G, entity=V, truth_only=False)
+        self.o_apog = a("ops.vat_apogee_gain", unit="m", desc="Total apogee change produced by the thruster pulses (sum of the jump at each pulse; drag not included)",
+                        group=G, entity=V, truth_only=False)
+        self.o_vate = a("ops.vat_energy", unit="J", desc="Total electrical energy the thruster has drawn from the battery", group=G, entity=V, truth_only=False)
         self.o_day = a("ops.sunlit_time", unit="min", desc="Day length: time in sunlight over the next orbit", group=G, entity="orbit", truth_only=False)
         self.o_night = a("ops.eclipse_time", unit="min", desc="Night length: time in Earth's shadow over the next orbit", group=G, entity="orbit", truth_only=False)
         self.tm = tm
@@ -89,14 +106,29 @@ class OpsModule(SimModule):
         self.retries = int(p("antenna.burn_retries"))
         self.burn_time = {e: p(f"{e}.burn_time") for e in DEPLOY_ELEMENTS}
         self.ibit, self.prate = p("vat.impulse_bit"), p("vat.pulse_rate")
-        self.vat_manual = str(p("vat.manual"))   # phase 5: auto | on | off
+        self.vat_manual = str(p("vat.manual"))   # phase 5: auto | on | off (phase 21: | prograde)
+        self.pg_cos = p("vat.prograde_cos")
+        self.auto_thrust = bool(p("adcs.auto_thrust")) if "adcs.auto_thrust" in self.ctx.params else False   # phase 25
+        self.auto_cos = math.cos(p("adcs.auto_thrust_cone")) if "adcs.auto_thrust_cone" in self.ctx.params else 1.0
+        if getattr(self, "i_pvat", None) is None:   # -1: no eps module
+            self.i_pvat = self.tm.offset("eps.load_vat.p_batt") if "eps.load_vat.p_batt" in {c.id for c in self.tm.channels()} else -1
+            self.i_per = self.tm.offset("orbit.period")
         # phase 8: per-kind timing on the camera entity
         self.t_img = {k: (p(f"camera.t_capture_{k}"), p(f"camera.t_compress_{k}")) for k in ("small", "large")}
         self.t_cap, self.t_zip = self.t_img["small"]
         self.storage_kb = p("ops.data.storage_kb")                      # phase 7
         self.delete_after = bool(p("ops.data.delete_after_downlink"))
-        self.packet_b = max(1, int(p("ops.data.packet_bytes")))
         self.size_kb = {"small": p("radio.q_thumb_kb"), "large": p("radio.q_hq_kb")}
+        # phase 12: camera check settings (physics/camera.py)
+        f, pitch = p("camera.focal_length"), p("camera.pixel_pitch")
+        w, h = p("camera.res_h") * pitch, p("camera.res_v") * pitch
+        self.cam = {"focal": f, "pitch": pitch, "fov_diag": math.degrees(2.0 * math.atan(math.hypot(w, h) / (2.0 * f))),
+                    "f_number": p("camera.f_number"), "mode": p("camera.exposure_mode"), "iso": p("camera.iso"),
+                    "shutter": p("camera.shutter"), "iso_min": p("camera.iso_min"), "iso_max": p("camera.iso_max"),
+                    "ae_shutter_max": p("camera.ae_shutter_max"), "shutter_min": p("camera.shutter_min"),
+                    "shutter_max": p("camera.shutter_max"), "albedo": p("camera.scene_albedo"),
+                    "e_sun": p("camera.sun_illuminance"), "l_night": p("camera.night_luminance"),
+                    "under": p("camera.under_exposure"), "over": p("camera.over_exposure"), "smear_max": p("camera.smear_max")}
         old = getattr(self, "tables", None)
         self.tables = {}
         for m in MODE_IDS:
@@ -117,6 +149,16 @@ class OpsModule(SimModule):
         self.i_soc, self.i_rate = o("eps.soc"), o("adcs.rate")
         self.i_vis, self.i_ul, self.i_dl = o("gs.in_view"), o("comms.ul_ok"), o("comms.dl_ok")
         self.i_q = o("att.q_bi")
+        self.i_r, self.i_v, self.i_w = o("orbit.r_eci"), o("orbit.v_eci"), o("att.w_b")    # phase 12: camera check
+        self.i_sun = o("env.sun_eci")
+        # phase 11 C: fault channels (None without the faults module)
+        ids = {c.id for c in self.tm.channels()}
+        self.i_fdep = o("faults.deploy") if "faults.deploy" in ids else None
+        self.i_freb = o("faults.obc_reboots") if "faults.obc_reboots" in ids else None
+        self.i_fdown = o("faults.obc_down") if "faults.obc_down" in ids else None   # phase 12
+        self.obc_down = False
+        self.reboots_seen = 0
+        self.reboot_hold = False         # safe mode after a reboot stays until a set_mode command
         self.cmds: list[Command] = []
         self.next_id = 1
         self.t_mode = 0.0
@@ -135,6 +177,9 @@ class OpsModule(SimModule):
         self.pulses_left = 0
         self.pulse_acc = 0.0
         self.man_acc, self.man_firing, self.man_t = 0.0, False, 0.0   # phase 5 manual thruster
+        self.pg_cycle, self.pg_charged, self.pg_aligned = False, False, None    # phase 21: prograde only
+        self.vat_energy, self.apo_gain = 0.0, 0.0
+        self.apo_win = deque()      # phase 23: (met, |r|) over the last orbit, decreasing |r| (running maximum)
         self.pulses = 0
         self.impulse = 0.0
         self.dv = 0.0
@@ -237,7 +282,7 @@ class OpsModule(SimModule):
                 else:
                     self.low_since = None
             elif mode == M["safe"]:
-                if soc > self.rec_soc:
+                if soc > self.rec_soc and not self.reboot_hold:
                     self._enter(M["nominal"], f"SOC {soc * 100:.0f} % > {self.rec_soc * 100:.0f} %")
             if self.safe_auto and self.mode not in (M["predeploy"], M["deploy"], M["safe"]) and soc < self.safe_soc:
                 self._enter(M["safe"], f"SOC {soc * 100:.0f} % < {self.safe_soc * 100:.0f} %")
@@ -247,6 +292,17 @@ class OpsModule(SimModule):
                     self._enter(M["comms"], "ground station in view")
                 elif self.mode == M["comms"] and not vis:
                     self._enter(M["nominal"], "ground station out of view")
+        # ---- phase 11 C: OBC watchdog reboot (fault)
+        if self.i_freb is not None and v[self.i_freb] > self.reboots_seen + 0.5:
+            self.reboots_seen = int(v[self.i_freb])
+            self._reboot(met)
+        if self.obc_down and (self.i_fdown is None or v[self.i_fdown] < 0.5):    # phase 12: back up
+            self.obc_down = False
+            up = self.mode not in (M["predeploy"], M["deploy"])
+            if up:
+                self._set("adcs.mode", "detumble")
+            self.ctx.events.log("ops", "OBC back up after the reboot" + (": safe mode, ADCS detumble, radio restarting"
+                                                                         if up else ""), source=self.name)
         # ---- activities
         if self.mode == M["deploy"]:
             self._deploy_step(met)
@@ -280,24 +336,38 @@ class OpsModule(SimModule):
         v[self.o_cap], v[self.o_zip] = float(cap), float(zipping)
         # phase 5: manual override. on = fire continuously at vat.pulse_rate whatever the mode;
         # off = never fire (sequencer bursts wait); auto = sequencer only
+        v_now = self.ctx.tm.v
+        if self.i_pvat >= 0:
+            self.vat_energy += max(0.0, float(v_now[self.i_pvat])) * dt     # phase 21 (previous step's draw)
+        self.pg_charged = False
+        # phase 25: ADCS auto mode with auto_thrust drives the thruster as 'prograde only' (gate =
+        # auto_thrust_cone) while its thrust task is active and vat.manual is auto
+        vm_saved, cos_saved = self.vat_manual, self.pg_cos
+        if self.vat_manual == "auto" and self.auto_thrust and self._auto_task() == "thrust":
+            self.vat_manual, self.pg_cos = "prograde", self.auto_cos
         if self.vat_manual == "on":
             self._manual_step(dt)
+        elif self.vat_manual == "prograde":
+            self._prograde_step(dt)
         elif self.vat_manual == "auto" and self.mode == M["thrusting"] and self.pulses_left > 0:
             self._thrust_step(dt)
-        if self.vat_manual != "on" and self.man_firing:
+        if self.vat_manual not in ("on", "prograde") and self.man_firing:
             self.man_firing = False
             self.ctx.sim.ephemeris.invalidate()
             self.ctx.events.log("ops", f"Manual thruster OFF: total {self.pulses} pulses, delta-V {self.dv * 1e3:.4g} mm/s",
                                 source=self.name)
         # phase 8: thruster state (a pulse cycle in progress) with start / stop events
         chg = (self.vat_manual == "on" and self.budget - self.impulse >= self.ibit) or \
-              (self.vat_manual == "auto" and self.mode == M["thrusting"] and self.pulses_left > 0)
+              (self.vat_manual == "auto" and self.mode == M["thrusting"] and self.pulses_left > 0) or \
+              (self.vat_manual == "prograde" and self.pg_charged)
         if chg != self.vat_charging:
             self.vat_charging = chg
             self.ctx.events.log("ops", "Thruster charging: pulse cycles started" if chg else
                                 f"Thruster off: {self.pulses} pulses fired in total", source=self.name,
                                 data={"state": "charging" if chg else "off", "pulses": self.pulses})
-        v[self.o_vst] = float(chg)
+        wait = self.vat_manual == "prograde" and not chg and self.budget - self.impulse >= self.ibit
+        v[self.o_vst] = 1.0 if chg else 2.0 if wait else 0.0
+        self.vat_manual, self.pg_cos = vm_saved, cos_saved
         # phase 8: day / night lengths, refreshed every 60 s or when the ephemeris changes
         eph = self.ctx.sim.ephemeris
         if met >= self.dn_next or eph.rev != self.dn_rev:
@@ -314,6 +384,7 @@ class OpsModule(SimModule):
                 self.g_v = np.empty_like(v)
             self.g_v[:] = v
             self.g_met = met
+        self._track_apogee(met)
         self._publish(met)
 
     def _deploy_step(self, met):
@@ -338,7 +409,7 @@ class OpsModule(SimModule):
             if met >= self.dep_t - 1e-9:
                 for e in pend:
                     self._set(f"{e}.burn_on", False)
-                    if self.rng.random() < self.p_dep:
+                    if self.rng.random() < self.p_dep and not self._burn_fault(e):   # phase 11 C: burn never releases
                         self.released[e] = True
                         ev.log("ops", f"{e} released (attempt {self.attempt})", source=self.name,
                                data={"element": e, "attempt": self.attempt})
@@ -356,11 +427,50 @@ class OpsModule(SimModule):
                 else:
                     self.dep_state, self.dep_t = "wait", met + self.gap
 
+    def _burn_fault(self, e) -> bool:
+        """Phase 11 C: faults.deploy_<element> set: the burn never releases this element."""
+        if self.i_fdep is None:
+            return False
+        return self.ctx.tm.v[self.i_fdep + DEPLOY_ELEMENTS.index(e)] > 0.5
+
+    def _reboot(self, met):
+        """Phase 11 C: OBC watchdog reboot: the on-board schedule (RAM) is lost, the software
+        restarts in safe mode with the ADCS in detumble, and stays in safe mode until commanded.
+        During pre-deploy / deploy the deploy logic just carries on.
+        Phase 12: every system except the EPS reboots: for faults.obc_reboot_time the ADCS is
+        off (its filter restarts), the radio is silent (it comes back at the start SF), an
+        image in capture / compression is lost and commands fail; stored images and the
+        downlink queue (flash) survive. ADCS detumble when the OBC is back."""
+        self.obc_down = self.i_fdown is not None
+        lost = [c for c in self.cmds if c.state == "uplinked"]
+        for c in lost:
+            c.state, c.error, c.done_met = "failed", "lost in OBC reboot", met
+        ev = self.ctx.events
+        if self.mode in (M["predeploy"], M["deploy"]):
+            ev.log("ops", f"OBC reboot (watchdog) during {MODE_NAME[MODE_IDS[self.mode]]}; {len(lost)} on-board commands lost",
+                   source=self.name, level="warn")
+            return
+        ev.log("ops", f"OBC reboot (watchdog): all systems but the EPS down, {len(lost)} on-board commands lost; "
+                      "restarting in safe mode", source=self.name, level="warn", data={"lost": [c.id for c in lost]})
+        self.reboot_hold = True
+        self._enter(M["safe"], "OBC reboot")
+        self._set("adcs.mode", "off" if self.obc_down else "detumble")
+
     def _deploy_done(self, met):
         self._set("sc.deployed", True)
         self.ctx.events.log("ops", f"Deployment complete after {self.attempt} attempt(s): sc.deployed = true",
                             source=self.name, data={"attempts": self.attempt})
         self._enter(M["detumble"], "deployed")
+
+    # ---- phase 18: the same camera check, live (for the camera view's status box)
+    def camera_now(self) -> dict:
+        v = self.ctx.tm.v
+        vv = lambda i: (float(v[i]), float(v[i + 1]), float(v[i + 2]))   # noqa: E731
+        q = [float(v[self.i_q + k]) for k in range(4)]
+        c = self.cam
+        out = cam.check(c, vv(self.i_r), vv(self.i_v), q_to_dcm(q), vv(self.i_w), vv(self.i_sun), self.ctx.clock.t)
+        out["mode"] = c.get("mode")
+        return out
 
     # ---- phase 7: images and onboard storage
     def _start_capture(self, j, met) -> bool:
@@ -384,6 +494,18 @@ class OpsModule(SimModule):
                  alt=float(v[g("orbit.alt")]) / 1e3,
                  attitude={"q_bi": q, "adcs_mode": adcs_mode,
                            "boresight_off_nadir_deg": math.degrees(math.acos(nz))})
+        # phase 12: camera check (boresight on Earth, Sun at the target, exposure, smear)
+        try:
+            vv = lambda i: (float(v[i]), float(v[i + 1]), float(v[i + 2]))   # noqa: E731
+            j["camera"] = cam.check(self.cam, vv(self.i_r), vv(self.i_v), q_to_dcm(q), vv(self.i_w),
+                                    vv(self.i_sun), self.ctx.clock.t)
+        except Exception as e:  # noqa: BLE001 - the check must never stop a capture
+            j["camera"] = {"verdict": f"check failed: {e}", "ok": False}
+        c = j["camera"]
+        if "iso" in c:
+            self.ctx.events.log("ops", f"Image {j['id']}: ISO {c['iso']}, {c['shutter_ms']:.3g} ms, smear {c['smear_px']:.2g} px"
+                                + (f", Sun {c['sun_el_deg']:.0f} deg at target" if c.get("sun_el_deg") is not None else "")
+                                + f" - {c['verdict']}", source=self.name, level="info" if c["ok"] else "warn")
         self.img_t0 = met
         self.t_cap, self.t_zip = self.t_img[j["kind"]]
         return True
@@ -459,6 +581,99 @@ class OpsModule(SimModule):
             self.man_t = 0.0
             self.ctx.sim.ephemeris.invalidate()
 
+    def _auto_task(self) -> str:
+        """Phase 25: the ADCS auto mode's current task ('' when not in auto mode)."""
+        tm = self.ctx.tm
+        try:
+            c = tm._ch["adcs.auto_task"]
+        except KeyError:
+            return ""
+        return (c.enum or [""])[int(round(float(tm.v[c.offset])))]
+
+    def _prograde_cos(self) -> float:
+        """Phase 21: cos of the angle between the thrust axis (+Z body, ECI) and the orbital velocity."""
+        v = self.ctx.tm.v
+        qw, qx, qy, qz = (v[self.i_q + k] for k in range(4))
+        zx, zy, zz = 2 * (qx * qz + qw * qy), 2 * (qy * qz - qw * qx), 1 - 2 * (qx * qx + qy * qy)
+        vx, vy, vz = float(v[self.i_v]), float(v[self.i_v + 1]), float(v[self.i_v + 2])
+        n = math.sqrt(vx * vx + vy * vy + vz * vz) * math.sqrt(zx * zx + zy * zy + zz * zz)
+        return (zx * vx + zy * vy + zz * vz) / n if n > 0 else 0.0
+
+    def _prograde_step(self, dt):
+        """Phase 21: continuous pulses like ON, but each charge cycle starts only while the thrust
+        axis is within vat.prograde_cos of the velocity (checked before charging; a cycle that has
+        started finishes with its pulse)."""
+        if not self.man_firing:
+            self.man_firing = True
+            self.man_t = 0.0
+            self.ctx.events.log("ops", f"Thruster PROGRADE ONLY: fires while cos(+Z, velocity) >= {self.pg_cos:.2f}", source=self.name)
+        if self.ibit > 0 and self.budget - self.impulse < self.ibit:
+            self.pg_cycle = False
+            return
+        if not self.pg_cycle:
+            ok = self._prograde_cos() >= self.pg_cos
+            if ok != self.pg_aligned:
+                self.pg_aligned = ok
+                self.ctx.events.log("ops", "Thrust axis aligned with prograde: charging" if ok else
+                                    "Thrust axis off prograde: thruster waiting", source=self.name)
+            if not ok:
+                return
+            self.pg_cycle = True
+        self.pg_charged = True
+        self.man_acc += self.prate * dt
+        n = int(self.man_acc + 1e-9)
+        if self.ibit > 0:
+            n = min(n, int((self.budget - self.impulse) / self.ibit + 1e-9))
+        if n > 0:
+            self.man_acc -= n
+            self._fire(n)
+            self.pg_cycle = False          # next cycle: check again before charging
+        self.man_t += dt
+        if self.man_t >= 60.0:
+            self.man_t = 0.0
+            self.ctx.sim.ephemeris.invalidate()
+
+    def _radius(self) -> float:
+        v = self.ctx.tm.v
+        return math.sqrt(sum(float(v[self.i_r + k]) ** 2 for k in range(3)))
+
+    def _track_apogee(self, met: float) -> None:
+        """Phase 23: running maximum of the distance from the Earth's centre over the last orbital
+        period (monotonic deque: O(1) per step). The actual track, not the osculating ellipse,
+        whose apogee swings by ~14 km around each orbit from the J2 short-period terms."""
+        r = self._radius()
+        if r <= 0.0:
+            return
+        w = self.apo_win
+        while w and w[-1][1] <= r:
+            w.pop()
+        w.append((met, r))
+        per = float(self.ctx.tm.v[self.i_per])
+        if per > 0.0:
+            while w[0][0] < met - per:
+                w.popleft()
+
+    def _apogee(self) -> float:
+        """Phase 21: apogee altitude (m) of the osculating orbit from the integrated state."""
+        y = getattr(self.ctx.sim.module("orbit"), "y", None)
+        if y is None:                      # before the orbit module's first reset: telemetry
+            v = self.ctx.tm.v
+            y = [v[self.i_r], v[self.i_r + 1], v[self.i_r + 2], v[self.i_v], v[self.i_v + 1], v[self.i_v + 2]]
+        rx, ry, rz, vx, vy, vz = (float(y[k]) for k in range(6))
+        if rx * rx + ry * ry + rz * rz <= 0.0:
+            return 0.0
+        r = math.sqrt(rx * rx + ry * ry + rz * rz)
+        v2 = vx * vx + vy * vy + vz * vz
+        en = v2 / 2.0 - MU / r
+        if en >= 0.0:
+            return math.inf
+        a = -MU / (2.0 * en)
+        hx, hy, hz = ry * vz - rz * vy, rz * vx - rx * vz, rx * vy - ry * vx
+        ex = (vy * hz - vz * hy) / MU - rx / r
+        ey = (vz * hx - vx * hz) / MU - ry / r
+        ez = (vx * hy - vy * hx) / MU - rz / r
+        return a * (1.0 + math.sqrt(ex * ex + ey * ey + ez * ez)) - RE
+
     def _fire(self, n):
         if n > 0:
             imp = n * self.ibit
@@ -466,7 +681,9 @@ class OpsModule(SimModule):
             v = self.ctx.tm.v
             qw, qx, qy, qz = (v[self.i_q + k] for k in range(4))
             zx, zy, zz = 2 * (qx * qz + qw * qy), 2 * (qy * qz - qw * qx), 1 - 2 * (qx * qx + qy * qy)
+            a0 = self._apogee()
             self.ctx.sim.module("orbit").add_dv((dv * zx, dv * zy, dv * zz))
+            self.apo_gain += self._apogee() - a0          # phase 21
             self.pulses += n
             self.impulse += imp
             self.dv += dv
@@ -485,7 +702,9 @@ class OpsModule(SimModule):
             qw, qx, qy, qz = (v[self.i_q + k] for k in range(4))
             # body +Z in ECI: third column of M(q_bi)
             zx, zy, zz = 2 * (qx * qz + qw * qy), 2 * (qy * qz - qw * qx), 1 - 2 * (qx * qx + qy * qy)
+            a0 = self._apogee()
             self.ctx.sim.module("orbit").add_dv((dv * zx, dv * zy, dv * zz))
+            self.apo_gain += self._apogee() - a0          # phase 21
             self.pulses += n
             self.pulses_left -= n
             self.impulse += imp
@@ -515,6 +734,8 @@ class OpsModule(SimModule):
         a.pop("frame", None)
         if frame:
             a["frame_file"] = save_frame(frame)          # phase 7: UI camera grab, kept as a file
+        if command in SIM_COMMANDS:   # phase 11 C: sim-side faults never go through the uplink
+            via = "direct"
         if exec_met is not None:
             exec_met = float(exec_met)
             if not math.isfinite(exec_met) or exec_met < 0:
@@ -561,6 +782,8 @@ class OpsModule(SimModule):
 
     def _execute(self, c: Command, met):
         try:
+            if self.obc_down and c.command not in SIM_COMMANDS:     # phase 12
+                raise ValueError("OBC rebooting")
             c.result = self._run(c.command, c.args)
             c.state = "executed"
             self.ctx.events.log("ops", f"Command #{c.id} {c.command} executed", source=self.name,
@@ -574,6 +797,7 @@ class OpsModule(SimModule):
     def _run(self, cmd, a):
         sim = self.ctx.sim
         if cmd == "set_mode":
+            self.reboot_hold = False         # phase 11 C: a commanded mode ends the post-reboot safe hold
             self._enter(M[a["mode"]], "command")
         elif cmd == "set_param":
             sim.set_param(a["id"], a["value"])
@@ -597,7 +821,7 @@ class OpsModule(SimModule):
             rec = {"id": len(self.images) + 1, "kind": kind, "size_kb": self.size_kb[kind],
                    "state": "waiting" if not self.img_jobs else "queued", "frame_file": a.get("frame_file") or None,
                    "met": None, "utc": None, "lat": None, "lon": None, "alt": None, "attitude": None,
-                   "item": None}
+                   "item": None, "camera": None}
             self.images.append(rec)
             self.img_jobs.append(rec)
             if len(self.img_jobs) == 1 and not self._start_capture(rec, self.ctx.clock.met):
@@ -606,6 +830,10 @@ class OpsModule(SimModule):
             self._img_batch = True
             self._activity_enter(M["imaging"])
             return {"image_id": rec["id"]}
+        elif cmd == "inject_fault":          # phase 11 C
+            return sim.module("faults").inject(a["fault"], a["value"], a["duration"])
+        elif cmd == "clear_fault":
+            return sim.module("faults").clear(a["fault"])
         elif cmd == "fire_thruster":
             self.pulses_left += a["pulses"]
             self._activity_enter(M["thrusting"])
@@ -626,6 +854,12 @@ class OpsModule(SimModule):
         v[self.o_pul], v[self.o_pleft] = self.pulses, self.pulses_left
         v[self.o_imp], v[self.o_dv] = self.impulse, self.dv
         v[self.o_prop] = max(0.0, self.budget - self.impulse)
+        # phase 21: thruster effect on the orbit
+        v[self.o_pgcos] = self._prograde_cos()
+        vx, vy, vz = float(v[self.i_v]), float(v[self.i_v + 1]), float(v[self.i_v + 2])
+        v[self.o_vorb] = math.sqrt(vx * vx + vy * vy + vz * vz)
+        v[self.o_apo] = (self.apo_win[0][1] if self.apo_win else self._radius()) - R_MEAN   # phase 23
+        v[self.o_apog], v[self.o_vate] = self.apo_gain, self.vat_energy
         v[self.o_sused], v[self.o_sfree] = self.st_used, max(0.0, self.storage_kb - self.st_used)
         v[self.o_nimg] = sum(1 for r in self.images if r["state"] in ("stored", "downlinking"))
 
@@ -642,14 +876,21 @@ class OpsModule(SimModule):
             "modes": [{"id": m, "name": MODE_NAME[m]} for m in MODE_IDS],
             "commands": command_defs(self.ctx.params),
             "schedule": [c.to_json() for c in self.cmds],
-            "queue": [_queue_item(i, self.packet_b) for i in items],
+            "queue": [_queue_item(i) for i in items],
             "storage": {"capacity_kb": self.storage_kb, "used_kb": self.st_used,
                         "free_kb": max(0.0, self.storage_kb - self.st_used)},
             "orbit": {"beta_deg": math.degrees(float(self.ctx.tm.v[self.tm.offset("env.beta")])),
                       "eclipse_fraction": eclipse_fraction_now(self.ctx.sim)},
             "ground": {"last_contact_met": self.g_met,
                        "age_s": (met - self.g_met) if self.g_met is not None else None},
+            "faults": self._faults_snapshot(),          # phase 11 C (truth, for the FAULTS panel)
         }
+
+    def _faults_snapshot(self):
+        try:
+            return self.ctx.sim.module("faults").snapshot()
+        except KeyError:
+            return None
 
     def ground(self) -> dict:
         if self.g_v is None:
@@ -665,13 +906,14 @@ class OpsModule(SimModule):
 QKIND = {"log": "log", "thumb": "image_small", "hq": "image_large"}
 
 
-def _queue_item(i, packet_b):
-    """Queue item for the UI; packets are presentation only (bytes sent / payload)."""
+def _queue_item(i):
+    """Queue item for the UI (phase 11: packets are real fragments of
+    physics/lora.DATA_BYTES_PER_PACKET; ``cells`` = per-cell fragment state for the grid,
+    '.' pending, 'o' received, 'x' lost and waiting, 'r' received after a re-send)."""
     size, sent = i["size_kB"], i["size_kB"] - i["remaining_kB"]
-    tot = max(1, math.ceil(size * 1000.0 / packet_b - 1e-9))
-    done = min(tot, int(sent * 1000.0 / packet_b + 1e-9))
     return {"id": i["name"], "name": i["name"], "kind": QKIND.get(i["kind"], i["kind"]), "size_kb": size,
-            "sent_kb": sent, "packets_total": tot, "packets_done": done}
+            "sent_kb": sent, "packets_total": i["packets_total"], "packets_done": i["packets_done"],
+            "packets_lost": i["packets_lost"], "packets_resent": i["packets_resent"], "cells": i["cells"]}
 
 
 def _fin(x):

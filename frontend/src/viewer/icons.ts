@@ -3,7 +3,7 @@
 import * as THREE from "three";
 
 export type Glyph = "camera" | "camera_on" | "chip_sleep" | "chip" | "chip_busy" | "rx" | "tx" | "radio_off"
-  | "vat_off" | "vat_charge" | "vat_fire" | "adcs" | "adcs_torque" | "batt_up" | "batt_down" | "batt_heat";
+  | "vat_off" | "vat_charge" | "vat_fire" | "adcs" | "adcs_torque" | "batt_up" | "batt_down" | "batt_heat" | "heater";
 
 function draw(g: CanvasRenderingContext2D, glyph: Glyph, col: string, frac: number) {
   g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 4; g.lineCap = "round"; g.lineJoin = "round";
@@ -46,8 +46,17 @@ function draw(g: CanvasRenderingContext2D, glyph: Glyph, col: string, frac: numb
       g.beginPath();
       if (glyph === "batt_up") { g.moveTo(24, 36); g.lineTo(31, 28); g.lineTo(38, 36); }
       else if (glyph === "batt_down") { g.moveTo(24, 28); g.lineTo(31, 36); g.lineTo(38, 28); }
-      else { g.strokeStyle = "#ff9b4a"; for (const x of [22, 31, 40]) { g.moveTo(x, 40); g.quadraticCurveTo(x - 4, 32, x, 24); } }
+      else {   // phase 25: heating element (zigzag) inside the battery
+        g.strokeStyle = "#ff9b4a"; g.lineWidth = 3;
+        g.moveTo(18, 32); for (let i = 0; i < 5; i++) g.lineTo(22 + i * 5, i % 2 ? 26 : 38); g.lineTo(44, 32);
+      }
       g.stroke(); break;
+    case "heater":   // phase 25: heating element (zigzag) with two short heat lines above
+      g.lineWidth = 4;
+      g.beginPath(); g.moveTo(10, 44); for (let i = 0; i < 6; i++) g.lineTo(16 + i * 7, i % 2 ? 36 : 52); g.lineTo(54, 44); g.stroke();
+      g.lineWidth = 3;
+      for (const x of [24, 40]) { g.beginPath(); g.moveTo(x, 28); g.lineTo(x, 12); g.stroke(); g.beginPath(); g.moveTo(x - 4, 16); g.lineTo(x, 11); g.lineTo(x + 4, 16); g.stroke(); }
+      break;
   }
 }
 

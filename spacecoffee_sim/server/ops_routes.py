@@ -164,6 +164,15 @@ def register(app: FastAPI, runner) -> None:
         except (ParamError, ValueError, KeyError) as e:
             raise HTTPException(400, str(e).strip("'\""))
 
+    # ---- phase 12: PASS report (comms keeps the last passes with 1 s rows)
+    @app.get("/api/passes")
+    async def passes():
+        return await run(lambda s: s.module("comms").pass_list())
+
+    @app.get("/api/passes/{n}")
+    async def pass_rows(n: int):
+        return await run(lambda s: s.module("comms").pass_rows(n))
+
     # ---- sessions
     @app.get("/api/saves")
     def get_saves():
@@ -220,7 +229,8 @@ def register(app: FastAPI, runner) -> None:
                 raise ValueError(f"MET {met:.1f} s is not in the future (now {s.clock.met:.1f} s)")
             prev = runner.skip
             runner.skip = {"paused": prev["paused"] if prev else s.clock.paused,
-                           "from_met": s.clock.met, "to_met": n * bt}
+                           "from_met": s.clock.met, "to_met": n * bt,
+                           "warp_after": float(body["warp_after"]) if body.get("warp_after") else None}   # phase 15
             s.clock.paused = False
             s.events.log("control", f"Skip to MET {met:.0f} s (from {s.clock.met:.0f} s)", source="api")
             return {"skipping": True, "from_met": runner.skip["from_met"], "to_met": runner.skip["to_met"]}
@@ -243,6 +253,10 @@ def register(app: FastAPI, runner) -> None:
                 "to_met": sk["to_met"] if sk else None, "met": sim.clock.met}
 
     # ---- images
+    @app.get("/api/camera/now")          # phase 18: live camera check (exposure, smear, target)
+    async def camera_now():
+        return await run(lambda s: s.module("ops").camera_now())
+
     @app.get("/api/images")
     async def images():
         return await run(lambda s: s.module("ops").image_list())

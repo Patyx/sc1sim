@@ -150,7 +150,6 @@ class Simulation:
             self.params.set(pid, v, notify=False)
         epoch = iso_to_j2000s(str(self.params.get("mission.epoch")))
         self.clock.reset(epoch, float(self.params.get("mission.base_tick")))
-        self._build_schedule()
         self.events.clear()
         self.tm.v[:] = 0.0
         seed = self.ctx.seed
@@ -158,6 +157,7 @@ class Simulation:
         for m in self.modules:
             m.rng = np.random.default_rng([seed, zlib.crc32(m.name.encode())])
             m.configure()
+        self._build_schedule()          # phase 13: after configure (module rates may come from parameters)
         for m in self.modules:
             m.reset()
         self.mission_id += 1

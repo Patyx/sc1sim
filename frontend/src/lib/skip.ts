@@ -2,10 +2,10 @@
 import { rest, setUi, store } from "./store";
 import { fmtMet } from "./format";
 
-export async function skipTo(met: number, what = ""): Promise<string | null> {
+export async function skipTo(met: number, what = "", warpAfter?: number): Promise<string | null> {
   setUi({ skipping: `Skipping to ${fmtMet(met)}${what ? ` (${what})` : ""}…` });
   try {
-    await rest("POST", "/api/time/skip_to", { met });
+    await rest("POST", "/api/time/skip_to", warpAfter ? { met, warp_after: warpAfter } : { met });
     return null;   // banner stays while state.skipping is true (App)
   } catch (e) {
     const m = String((e as Error).message);

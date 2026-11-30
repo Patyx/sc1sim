@@ -109,7 +109,23 @@ cell layouts from the renders, internal block positions arbitrary (visual only).
   firing and at the end; eps: VAT load duty 1 when on, 0 when off).
 * `battery.heater_mode` auto|on|off (thermal thermostat override).
 * `thermal.m_radio` 15 -> 2 g, `thermal.m_frame` 63.8 -> 76.8 g.
-* Internal radiation (`thermal.rad_internal`, `eps_interior`, `rad_t_ref`,
+* Internal radiation (`thermal.rad_internal`, `eps_interior`, (phase 15: exact T^4, `rad_t_ref` removed),
   `rad_areas`): linear links face -> internal node, G = 4 sigma e/(2-e) A_face w_j T_ref^3,
   w_j = rad_areas_j / sum(rad_areas). Symmetric, so energy stays closed.
 * `GET /textures/<name>` serves the three Earth maps from `assets/` (not committed).
+
+## Phase 11 (inspector regrouping)
+* `config/inspector.yaml` (loaded by `core/config.py` into `cfg.inspector`, sent as `inspector`
+  in the `schema` message and `GET /api/schema`): `hidden: [param ids]` and
+  `entities: {<entity id or prefix.*>: [{section, color, params: [keys], channels: [ids]}]}`.
+  Colours: amber, cyan, violet, green, red, blue, grey. `{k}` in a channel id = the entity id
+  after the pattern prefix. Unknown ids are skipped by the UI; `tests/test_sanity.py`
+  checks that every entry resolves.
+* Frontend: `lib/inspectorLayout.ts` (`layoutFor`, `hiddenParams`), `Inspector.tsx` renders the
+  sections first (parameters and telemetry separately, each section header coloured), then the
+  rest by YAML group; a section may list channels of other entities. `ParamsPage.tsx` skips hidden ids.
+* Phase 11 A UI: `components/LinkBudget.tsx` (waterfall + term table, in the inspectors of radio,
+  gs, gs.rf, link, antenna), `Downlink.tsx` packet cells from `cells` (lost red, re-sent amber).
+* Check method used in phase 11 (no npm in that workspace): the real Inspector / Downlink components
+  were bundled with esbuild against React 19 with a stubbed Viewer (no three.js) and fed a
+  live-sim snapshot, screenshots from headless Chrome. `frontend/dist` was NOT rebuilt.

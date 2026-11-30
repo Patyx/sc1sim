@@ -7,6 +7,7 @@
 // face, camera low on the Z+ face, tape antenna just above it.
 // If assets/model/*.obj exist (GET /api/model) they replace the primitives.
 import * as THREE from "three";
+import { iconSprite } from "./icons";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
 import type { ModelMap, Param } from "../lib/types";
 
@@ -120,6 +121,27 @@ function faceTexture(rects: Rect[], opts: { front?: boolean; hole?: boolean } = 
   return t;
 }
 
+/** phase 14: roughness (green) / metalness (blue) map: the cells are smooth and a little metallic,
+ *  so they catch the Sun (glint); the PCB around them stays matte. Linear data, not sRGB. */
+function glintMap(rects: Rect[]): THREE.CanvasTexture {
+  const S = 128;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  const g = cv.getContext("2d")!;
+  g.fillStyle = "rgb(0,153,20)";            // rough 0.6, metal 0.08
+  g.fillRect(0, 0, S, S);
+  g.fillStyle = "rgb(0,46,90)";             // rough 0.18, metal 0.35
+  for (const [u0, v0, u1, v1] of rects) g.fillRect(u0 * S, v0 * S, (u1 - u0) * S, (v1 - v0) * S);
+  return new THREE.CanvasTexture(cv);
+}
+function cellMat(map: THREE.Texture, rects: Rect[]) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 1, map });
+  const gm = glintMap(rects);
+  m.roughnessMap = gm;
+  m.metalnessMap = gm;
+  return m;
+}
+
 function mat(map?: THREE.Texture, color = 0xffffff, metal = 0.08, rough = 0.6) {
   const m = new THREE.MeshStandardMaterial({ color, metalness: metal, roughness: rough });
   if (map) m.map = map;
@@ -140,7 +162,7 @@ export const frontTex: { tex: THREE.Texture | null; state: "idle" | "loading" | 
 export function loadFrontTexture() {
   if (frontTex.state !== "idle") return;
   frontTex.state = "loading";
-  new THREE.TextureLoader().load("/textures/Front%20texture.JPG", (t) => {
+  new THREE.TextureLoader().load("/textures/front", (t) => {
     t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4;
     frontTex.tex = t;
@@ -163,6 +185,28 @@ function pickable(geo: THREE.BufferGeometry, m: THREE.Material, entity: string, 
   return mesh;
 }
 
+/** phase 25: front panel box whose thin sides take only the matching edge strip of the texture
+ *  (the picture is on the +Z face only, not stretched over the PCB edges). */
+function frontPanelGeo(sx: number, sy: number, T: number): THREE.BoxGeometry {
+  const g = new THREE.BoxGeometry(sx, sy, T);
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  const e = 0.004;
+  // groups of 4 vertices: +x, -x, +y, -y, +z, -z
+  for (let f = 0; f < 6; f++) {
+    if (f === 4) continue;
+    for (let i = f * 4; i < f * 4 + 4; i++) {
+      const u = uv.getX(i), v = uv.getY(i);
+      if (f === 0) uv.setXY(i, 1 - e + e * u, v);        // right edge column
+      else if (f === 1) uv.setXY(i, e * u, v);           // left edge column
+      else if (f === 2) uv.setXY(i, u, 1 - e + e * v);   // top edge row
+      else if (f === 3) uv.setXY(i, u, e * v);           // bottom edge row
+      else uv.setXY(i, 0.5, 0.5 * e);                    // back (hidden)
+    }
+  }
+  uv.needsUpdate = true;
+  return g;
+}
+
 export function buildPrimitives(p: P): SatModel {
   const group = new THREE.Group();
   const picks: THREE.Mesh[] = [];
@@ -180,20 +224,22 @@ export function buildPrimitives(p: P): SatModel {
   extras.push(core);
 
   // Z+ front: logos, no cells; lens is a separate part (camera)
-  const zp = pickable(new THREE.BoxGeometry(sx, sy, T), mat(frontTex.tex ?? faceTexture([], { front: true })), "face.zp", picks, { ...shell, surface: "zp" });
+  // phase 25: glossy front (lacquered PCB / printed panel): clear coat over the texture
+  const zpMat = new THREE.MeshPhysicalMaterial({ map: frontTex.tex ?? faceTexture([], { front: true }), roughness: 0.32, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const zp = pickable(frontPanelGeo(sx, sy, T), zpMat, "face.zp", picks, { ...shell, surface: "zp" });
   zp.position.z = sz / 2 + T / 2;
   group.add(zp);
   // Z- back: 8 cells around the thruster
-  const zm = pickable(new THREE.BoxGeometry(sx, sy, T), mat(faceTexture(layout("zm", cells("face.zm")), { hole: true })), "face.zm", picks, { ...shell, surface: "zm" });
+  const zm = pickable(new THREE.BoxGeometry(sx, sy, T), cellMat(faceTexture(layout("zm", cells("face.zm")), { hole: true }), layout("zm", cells("face.zm"))), "face.zm", picks, { ...shell, surface: "zm" });
   zm.position.z = -sz / 2 - T / 2;
   group.add(zm);
   // Y+ top
-  const yp = pickable(new THREE.BoxGeometry(sx, T, sz), mat(faceTexture(layout("yp", cells("face.yp")))), "face.yp", picks, { ...shell, surface: "yp" });
+  const yp = pickable(new THREE.BoxGeometry(sx, T, sz), cellMat(faceTexture(layout("yp", cells("face.yp"))), layout("yp", cells("face.yp"))), "face.yp", picks, { ...shell, surface: "yp" });
   yp.position.y = sy / 2 + T / 2;
   group.add(yp);
   // Y- bottom rail plate (larger), cells on its underside
   const px = num(p, "face.ym.plate_x", 58), pz = num(p, "face.ym.plate_z", 64), pt = num(p, "face.ym.plate_t", 1.6);
-  const ym = pickable(new THREE.BoxGeometry(px, pt, pz), mat(faceTexture(layout("ym", cells("face.ym")))), "face.ym", picks, { ...shell, surface: "ym" });
+  const ym = pickable(new THREE.BoxGeometry(px, pt, pz), cellMat(faceTexture(layout("ym", cells("face.ym"))), layout("ym", cells("face.ym"))), "face.ym", picks, { ...shell, surface: "ym" });
   ym.position.y = -sy / 2 - pt / 2;
   group.add(ym);
   // rail feet (front corners under the plate)
@@ -207,7 +253,7 @@ export function buildPrimitives(p: P): SatModel {
   // X+/X- sides
   for (const s of [1, -1]) {
     const id = s > 0 ? "face.xp" : "face.xm", key = s > 0 ? "xp" : "xm";
-    const f = pickable(new THREE.BoxGeometry(T, sy, sz), mat(faceTexture(layout(key, cells(id)))), id, picks, { ...shell, surface: key });
+    const f = pickable(new THREE.BoxGeometry(T, sy, sz), cellMat(faceTexture(layout(key, cells(id))), layout(key, cells(id))), id, picks, { ...shell, surface: key });
     f.position.x = s * (sx / 2 + T / 2);
     group.add(f);
   }
@@ -221,7 +267,7 @@ export function buildPrimitives(p: P): SatModel {
     pivot.position.set(s * (sx / 2 + T), sy / 2, 0);
     const tex = faceTexture(layout("wing", 2));
     for (const side of ["outer", "inner"] as const) {
-      const w = pickable(new THREE.BoxGeometry(T / 2, span, hl), mat(tex), id, picks, { ...shell, surface: `${key}_${side}` });
+      const w = pickable(new THREE.BoxGeometry(T / 2, span, hl), cellMat(tex, layout("wing", 2)), id, picks, { ...shell, surface: `${key}_${side}` });
       w.position.set(s * (side === "outer" ? (3 * T) / 4 : T / 4), -span / 2, 0); // hangs down when stowed
       pivot.add(w);
     }
@@ -306,7 +352,7 @@ export function buildPrimitives(p: P): SatModel {
   group.add(anode);
   extras.push(anode);
   const vatFlash = new THREE.Mesh(new THREE.RingGeometry(vd * 0.15, vd * 0.36, 40),
-    new THREE.MeshBasicMaterial({ color: 0x55ffd8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    new THREE.MeshBasicMaterial({ color: 0xa8ffe8, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   vatFlash.position.z = zFace - 0.3;
   group.add(vatFlash);
 
@@ -351,7 +397,8 @@ export function buildPrimitives(p: P): SatModel {
   led.renderOrder = 9;
   led.visible = false;
   group.add(led);
-  const heater = makeTag("♨", "#ff9b4a", false, 0.02);   // phase 7: small, subtle heating symbol
+  const heater = iconSprite("heater", "#ff9b4a", false);   // phase 25: drawn heater pictogram (was the hot-springs character)
+  heater.scale.set(0.022, 0.022, 1);
   heater.position.set(0, sy / 2 - 1, -4);
   heater.visible = false;
   group.add(heater);

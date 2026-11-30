@@ -142,13 +142,31 @@ def register(app: FastAPI, runner) -> None:
         if att not in ("ideal", "dynamic"):
             raise HTTPException(400, "att_model must be ideal or dynamic")
 
+        beta = body.get("beta_deg")
+        side = str(body.get("beta_side") or "day")
+
         def snapshot(sim):
-            return {p.id: p.value for p in sim.params.all() if p.value != p.default}
-        overrides = await asyncio.wrap_future(runner.submit(snapshot))
+            ov = {p.id: p.value for p in sim.params.all() if p.value != p.default}
+            if beta is not None:                    # phase 12: orbit chosen by beta angle at the epoch
+                ov.update(_beta_orbit(sim, float(beta), side))
+            return ov
+        try:
+            overrides = await asyncio.wrap_future(runner.submit(snapshot))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         try:
             return mgr.start(name, duration, att, overrides)
         except ValueError as e:
             raise HTTPException(409, str(e))
+
+    @app.get("/api/research/beta")
+    async def beta_preview(beta_deg: float, side: str = "day"):
+        """Phase 12: LTAN that gives this beta at the mission epoch (or the reason it can't)."""
+        try:
+            ov = await asyncio.wrap_future(runner.submit(lambda sim: _beta_orbit(sim, beta_deg, side)))
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "ltan_h": ov["orbit.ltan"] / 3600.0}
 
     @app.get("/api/research/status")
     def status():
@@ -178,3 +196,20 @@ def register(app: FastAPI, runner) -> None:
         f = mgr.path(rid)
         shutil.rmtree(f.parent)
         return {"deleted": rid}
+
+
+def _beta_orbit(sim, beta_deg: float, side: str) -> dict:
+    """Phase 12: overrides putting the orbit (LTAN init, current altitude / inclination) at
+    beta ``beta_deg`` at the mission epoch; ``side`` day (LTAN 6..18 h) or night."""
+    import math
+    from ..core.clock import iso_to_j2000s
+    from ..ops.beta import ltan_for_beta
+    from ..physics import astro
+    if side not in ("day", "night"):
+        raise ValueError("beta_side must be 'day' or 'night'")
+    P = sim.params
+    alt = P.get("orbit.altitude")
+    inc = astro.sso_inclination(astro.RE + alt) if P.get("orbit.sso_auto") else P.get("orbit.inclination")
+    t_ep = iso_to_j2000s(str(P.get("mission.epoch")))
+    ltan_h = ltan_for_beta(t_ep, math.radians(beta_deg), inc, side)
+    return {"orbit.init_mode": "ltan", "orbit.ltan": ltan_h * 3600.0}

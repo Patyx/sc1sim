@@ -41,8 +41,12 @@ SERIES = [
     ("rate_deg_s", "att.rate", 0, 180 / math.pi, "deg/s"),
     ("sun_frac", "env.sun_fraction", 0, 1.0, "-"),
     ("down_kB", "comms.down_kB", 0, 1.0, "kB"),
+    # phase 12
+    ("curtailed_mW", "eps.p_curtailed", 0, 1e3, "mW"),
+    ("est_err_deg", "adcs.est_err", 0, 180 / math.pi, "deg"),
+    ("beta_deg", "env.beta", 0, 180 / math.pi, "deg"),
 ]
-POINTING_MODES = ("level_hold", "prograde", "retrograde")   # phase 6 ADCS mode set
+POINTING_MODES = ("level_hold", "prograde", "retrograde", "field_point", "cartwheel", "sun_spin", "auto")   # phase 6 ADCS mode set (+ phase 25)
 
 
 def _ch(sim, cid):
@@ -82,7 +86,15 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         "eps.p_bus_in", "eps.p_load", "eps.p_net", "eps.soc", "thermal.heater_on", "eps.load_heater.p_batt",
         "eps.load_adcs.p_batt", "adcs.p_demand", "gs.in_view", "gs.el", "comms.link_up", "comms.bitrate",
         "comms.margin", "comms.sf", "adcs.point_err", "adcs.mode", "adcs.detumbled", "att.rate",
-        "env.sun_fraction", "env.beta", "env.eclipse")}
+        "env.sun_fraction", "env.beta", "env.eclipse",
+        # phase 12
+        "eps.p_curtailed", "comms.pol_loss", "comms.faraday_deg", "comms.dl.branch", "comms.pk_sent", "comms.pk_lost",
+        "comms.pk_retried", "adcs.est_err", "adcs.est_status")}
+    br_enum = _ch(sim, "comms.dl.branch").enum or []
+    st_enum = _ch(sim, "adcs.est_status").enum or []
+    st_sun = st_enum.index("sun-aided") if "sun-aided" in st_enum else -1
+    st_init = st_enum.index("init") if "init" in st_enum else -1
+    est_on = p.get("adcs.estimator") == "estimator"
     t_idx = np.array([_ch(sim, f"thermal.t.{n}").offset for n in NODES])
     t_lo = np.array([p.get(f"limits.t_{n}_min") for n in NODES]) if "limits.t_battery_min" in p else None
     t_hi = np.array([p.get(f"limits.t_{n}_max") for n in NODES]) if t_lo is not None else None
@@ -108,7 +120,13 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
     margin_min_view = math.inf
     pt = np.full(n_sec, np.nan, dtype=np.float32)
     detumble_met = None
-    orbit_rows: dict[int, list[float]] = {}   # k -> [neg_s, net_J, soc_min, soc_max]
+    orbit_rows: dict[int, list[float]] = {}   # k -> [neg_s, net_J, soc_min, soc_max, curtailed_J]
+    # phase 12: link and estimator bookkeeping
+    L = dict(view_s=0.0, pol_sum=0.0, far_sum=0.0, far_max=0.0, up_s=0.0)
+    br_s = [0.0] * max(1, len(br_enum))
+    est_sun: list[float] = []
+    est_ecl: list[float] = []
+    sun_aided_s = 0.0
     passes: list[dict] = []
     cur = None
     was_view = False
@@ -121,10 +139,11 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         E["gen"] += gen; E["cons"] += cons; E["net"] += net
         soc_min = min(soc_min, soc); soc_max = max(soc_max, soc)
         k = int(met // period)
-        orow = orbit_rows.setdefault(k, [0.0, 0.0, soc, soc])
+        orow = orbit_rows.setdefault(k, [0.0, 0.0, soc, soc, 0.0])
         if gen - cons < 0:
             orow[0] += 1.0
         orow[1] += gen - cons
+        orow[4] += v[o["eps.p_curtailed"]]
         orow[2] = min(orow[2], soc); orow[3] = max(orow[3], soc)
         T = v[t_idx]
         np.minimum(t_min, T, out=t_min); np.maximum(t_max, T, out=t_max); t_sum += T
@@ -139,6 +158,10 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         E["mtq_J"] += max(0.0, v[o["adcs.p_demand"]] - p_sensors)
         sf = v[o["env.sun_fraction"]]
         sun_sum += sf
+        if sec % 10 == 0 and int(round(v[o["adcs.est_status"]])) != st_init:   # phase 12: knowledge error after the first fix
+            (est_sun if sf > 0.5 else est_ecl).append(v[o["adcs.est_err"]])
+        if int(round(v[o["adcs.est_status"]])) == st_sun:
+            sun_aided_s += 1
         if v[o["env.eclipse"]] > 1.5:
             umbra_s += 1
         if sec % 600 == 0:
@@ -154,6 +177,17 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         if view and not was_view:
             cur = {"aos_met": met, "duration_s": 0.0, "max_el_deg": -90.0, "link_up_s": 0.0, "capacity_kB": 0.0,
                    "min_margin_dB": math.inf, "max_margin_dB": -math.inf, "sf7_s": 0.0}
+        if view:                                       # phase 12: polarization / Faraday / branch in view
+            L["view_s"] += 1
+            L["pol_sum"] += v[o["comms.pol_loss"]]
+            fd = abs(math.degrees(v[o["comms.faraday_deg"]]))   # channel is SI (rad)
+            L["far_sum"] += fd
+            L["far_max"] = max(L["far_max"], fd)
+            if up:
+                L["up_s"] += 1
+                bi = int(round(v[o["comms.dl.branch"]]))
+                if 0 <= bi < len(br_s):
+                    br_s[bi] += 1
         if view and cur is not None:
             cur["duration_s"] += 1
             cur["max_el_deg"] = max(cur["max_el_deg"], math.degrees(v[o["gs.el"]]))
@@ -213,6 +247,15 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         (np.mean([r[0] for r in full_orbits]) / 60.0) if full_orbits else float("nan"), "min", "power")
     add("neg_orbits", "Orbits with negative net energy",
         sum(1 for r in full_orbits if r[1] < 0), "-", "power")
+    # phase 12: power margin per orbit (full orbits only)
+    add("surplus_Wh_orbit", "Excess energy per orbit: harvested - consumed, mean",
+        np.mean([r[1] for r in full_orbits]) / 3600 if full_orbits else float("nan"), "Wh", "power")
+    add("surplus_Wh_orbit_min", "Excess energy per orbit: harvested - consumed, worst orbit",
+        min((r[1] for r in full_orbits), default=float("nan")) / 3600, "Wh", "power")
+    add("curtailed_Wh_orbit", "Curtailed (battery full) energy per orbit, at the cells, mean",
+        np.mean([r[4] for r in full_orbits]) / 3600 if full_orbits else float("nan"), "Wh", "power")
+    add("curtailed_Wh_orbit_max", "Curtailed energy per orbit, at the cells, most",
+        max((r[4] for r in full_orbits), default=float("nan")) / 3600, "Wh", "power")
     add("heater_duty", "Battery heater duty", heater_s / n_sec * 100, "%", "thermal")
     add("heater_Wh", "Battery heater energy (battery side)", E["heater_J"] / 3600, "Wh", "thermal")
     add("heater_Wh_day", "Battery heater energy per day", E["heater_J"] / 3600 / days, "Wh/day", "thermal")
@@ -230,6 +273,29 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
     add("capacity_kB_day", "Link capacity per day", cap_kB / days, "kB/day", "comms")
     add("sf7_frac", "Fraction of link-up time at SF7", (sf7_s / link_s * 100) if link_s else float("nan"), "%", "comms")
     add("margin_min", "Downlink margin in view, minimum", margin_min_view, "dB", "comms")
+    # phase 12: link quality (phase 11 radio model)
+    pk_s, pk_l, pk_r = v[o["comms.pk_sent"]], v[o["comms.pk_lost"]], v[o["comms.pk_retried"]]
+    add("pk_sent", "Packets sent", pk_s, "-", "comms")
+    add("pk_lost", "Packets lost", pk_l, "-", "comms")
+    add("pk_retried", "Packets re-sent", pk_r, "-", "comms")
+    add("per", "Packet error rate (lost / sent)", pk_l / pk_s * 100 if pk_s else float("nan"), "%", "comms")
+    add("pol_loss_mean", "Polarization loss in view, mean", L["pol_sum"] / L["view_s"] if L["view_s"] else float("nan"), "dB", "comms")
+    add("faraday_mean", "Faraday rotation in view, mean |angle|", L["far_sum"] / L["view_s"] if L["view_s"] else float("nan"), "deg", "comms")
+    add("faraday_max", "Faraday rotation in view, max |angle|", L["far_max"] if L["view_s"] else float("nan"), "deg", "comms")
+    for i, b in enumerate(br_enum):
+        if br_s[i] > 0 or b in ("H", "V"):
+            add(f"branch_{b}", f"Receive branch {b}, share of link-up time",
+                br_s[i] / L["up_s"] * 100 if L["up_s"] else float("nan"), "%", "comms")
+    # phase 12: attitude knowledge
+    lbl = "estimator" if est_on else "truth_noise"
+    add("est_err_sun_med", f"Attitude knowledge error in sunlight, median ({lbl})",
+        np.degrees(np.median(est_sun)) if est_sun else float("nan"), "deg", "adcs")
+    add("est_err_ecl_med", f"Attitude knowledge error in eclipse, median ({lbl})",
+        np.degrees(np.median(est_ecl)) if est_ecl else float("nan"), "deg", "adcs")
+    allk = est_sun + est_ecl
+    add("est_err_p90", "Attitude knowledge error, 90th percentile (after the first fix)", np.degrees(np.percentile(allk, 90)) if allk else float("nan"), "deg", "adcs")
+    add("est_err_max", "Attitude knowledge error, max (after the first fix)", np.degrees(np.max(allk)) if allk else float("nan"), "deg", "adcs")
+    add("sun_aided", "Estimator sun-aided time", sun_aided_s / n_sec * 100 if est_on else float("nan"), "%", "adcs")
     add("point_err_med", "Pointing error, median (pointing modes)", float(np.median(ptv)) * 180 / math.pi if ptv.size else float("nan"), "deg", "adcs")
     add("point_err_p90", "Pointing error, 90th percentile", float(np.percentile(ptv, 90)) * 180 / math.pi if ptv.size else float("nan"), "deg", "adcs")
     add("detumble_min", "Time to detumble", detumble_met / 60 if detumble_met is not None else float("nan"), "min", "adcs")

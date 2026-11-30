@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from .. import textures as tex                                    # phase 24
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
@@ -29,8 +30,6 @@ from ..physics.ground import enu_matrix
 from ..physics.magfield import Igrf, decimal_year
 from .runner import SimRunner
 
-EARTH_TEXTURES = ("Daylight_topo_10800x5400.jpg", "BlackMarble_3600x1800.jpg", "cloud_combined_2048x1024.jpg",
-                  "Front texture.JPG")   # phase 6: front-face (Z+) texture
 NAME_RE = re.compile(r"^[A-Za-z0-9 _.\-]{1,64}$")
 
 
@@ -75,17 +74,20 @@ def register(app: FastAPI, runner: SimRunner) -> None:
 
             passes = s.ephemeris.upcoming(t, 2)
             out = {"t": t, "pass": None, "next": None, "sun": None}
-            if passes:
-                ps = passes[0]
-                ts, rs = s.ephemeris.ts, s.ephemeris.rs
+            ts, rs = s.ephemeris.ts, s.ephemeris.rs
+
+            def track_of(ps):
                 m = (ts >= ps["aos"] - 40) & (ts <= ps["los"] + 40)
-                track = []
+                tr = []
                 for tt, r in zip(ts[m], rs[m]):
                     az, el = azel_eci(r[0], r[1], r[2], float(tt))
-                    track.append([float(tt), az, el])
-                out["pass"] = {**{k: _jsonable(v) for k, v in ps.items()}, "track": track}
-                if len(passes) > 1:
-                    out["next"] = {k: _jsonable(v) for k, v in passes[1].items()}
+                    tr.append([float(tt), az, el])
+                return tr
+            if passes:
+                ps = passes[0]
+                out["pass"] = {**{k: _jsonable(v) for k, v in ps.items()}, "track": track_of(ps)}
+                if len(passes) > 1:      # phase 14: the next pass with its track too (dashed in the Ground view)
+                    out["next"] = {**{k: _jsonable(v) for k, v in passes[1].items()}, "track": track_of(passes[1])}
             ux, uy, uz, dist = astro.sun_eci(t)
             az, el = azel_eci(ux * dist, uy * dist, uz * dist, t)
             out["sun"] = {"az": az, "el": el}
@@ -159,6 +161,40 @@ def register(app: FastAPI, runner: SimRunner) -> None:
             return {"applied": applied, "skipped": skipped, "restart_required": restart}
         return await run(fn)
 
+    # ------------------------------------------------------------ phase 13: entity defaults
+    @app.post("/api/entity/{eid}/reset")
+    async def entity_reset(eid: str):
+        """Set every parameter of entity ``eid`` back to its default."""
+        def fn(s):
+            done = []
+            for p in s.params.all():
+                if p.entity == eid and p.value != p.default:
+                    s.params.set(p.id, p.default if not isinstance(p.default, list) else list(p.default))
+                    done.append(p.id)
+            s.events.log("param", f"{eid}: {len(done)} parameters reset to default", source="api",
+                         data={"entity": eid, "reset": done})
+            return {"reset": done}
+        return await run(fn)
+
+    @app.post("/api/entity/{eid}/save_defaults")
+    async def entity_save_defaults(eid: str):
+        """Write the modified parameters of entity ``eid`` into the YAML as their new defaults."""
+        from ..core.yaml_edit import save_defaults
+
+        def fn(s):
+            ps = [p for p in s.params.all() if p.entity == eid and p.value != p.default]
+            if not ps:
+                return {"saved": [], "files": []}
+            res = save_defaults(Path(s.cfg.config_dir), ps)
+            for p in ps:
+                p.default = p.value if not isinstance(p.value, list) else list(p.value)
+                s.params.rev += 1
+                p.rev = s.params.rev
+            s.events.log("param", f"{eid}: {len(ps)} parameters saved as defaults in {', '.join(res['files'])}",
+                         source="api", data={"entity": eid, **res})
+            return res
+        return await run(fn)
+
     @app.delete("/api/presets/{name}")
     def delete_preset(name: str):
         f = presets_dir(runner) / f"{name}.json"
@@ -168,14 +204,27 @@ def register(app: FastAPI, runner: SimRunner) -> None:
         return {"deleted": name}
 
     # ------------------------------------------------------------ realistic Earth textures (phase 5)
-    @app.get("/textures/{name}")
-    def texture(name: str):
-        if name not in EARTH_TEXTURES:
+    # phase 24: by key (day, night, clouds, front); any format / resolution, see spacecoffee_sim/textures.py
+    @app.get("/textures/{key}")
+    def texture(key: str):
+        if key not in tex.TEXTURES:
             raise HTTPException(404, "unknown texture")
-        f = Path(runner.sim.cfg.config_dir).resolve().parent / "assets" / name
-        if not f.exists():
-            raise HTTPException(404, f"assets/{name} not found")
-        return FileResponse(f, media_type="image/jpeg")
+        f = tex.find(Path(runner.sim.cfg.config_dir).resolve().parent / "assets", key)
+        if f is None:
+            raise HTTPException(404, f"assets/{'* or '.join(tex.TEXTURES[key])}* not found")
+        # phase 25: the same URL serves a different file when assets/ changes: always revalidate (ETag ->
+        # 304 when unchanged), else the browser keeps an old map for days; name the file for the readout
+        return FileResponse(f, media_type=tex.mime(f), headers={"Cache-Control": "no-cache", "X-Texture-File": f.name})
+
+    # phase 25: tiled Earth (assets/tiles: manifest.json + {layer}/{z}/{x}/{y}.avif, see tiler.py)
+    @app.get("/tiles/{path:path}")
+    def tile(path: str):
+        root = (Path(runner.sim.cfg.config_dir).resolve().parent / "assets" / "tiles").resolve()
+        f = (root / path).resolve()
+        if root not in f.parents or not f.is_file():
+            raise HTTPException(404, "no such tile")
+        return FileResponse(f, media_type=tex.mime(f) if f.suffix != ".json" else "application/json",
+                            headers={"Cache-Control": "no-cache"})
 
     # ------------------------------------------------------------ research runs
     from .research import register as register_research

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, rest, setUi, store, useVersion } from "../lib/store";
 import { paramLabel } from "../lib/labels";
 import { isModified, ParamRow } from "./Inspector";
+import { hiddenParams } from "../lib/inspectorLayout";
 import type { Param } from "../lib/types";
 
 interface PresetInfo { name: string; file: string; saved_utc: string | null; n_params: number; note: string }
@@ -13,7 +14,8 @@ export default function ParamsPage() {
   const [onlyMod, setOnlyMod] = useState(false);
   const [onlyAssumed, setOnlyAssumed] = useState(false);
   const [onlyRestart, setOnlyRestart] = useState(false);
-  const all = [...store.params.values()];
+  const hidden = hiddenParams();                 // phase 11: config/inspector.yaml `hidden`
+  const all = [...store.params.values()].filter((p) => !hidden.has(p.id));
   const nMod = all.filter(isModified).length;
   const filtered = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -60,7 +62,7 @@ export default function ParamsPage() {
         <div className="pp-block dim pp-help">
           Edit a value and press Enter. <b>MOD</b> marks values that differ from <span className="mono">config/*.yaml</span>;
           ↺ resets one. <b>RESTART</b> values (orbit, epoch, seed) apply on mission restart.
-          Toggle ID / NAME in the top bar for variable ids or plain names.
+          Toggle ID / NAME in the inspector bar for variable ids or plain names.
         </div>
       </div>
       <div className="ppage-main">

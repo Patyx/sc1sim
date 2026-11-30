@@ -4,17 +4,32 @@ import { useEffect, useState } from "react";
 import { rest, store, useVersion } from "../lib/store";
 import { fmtMet, fmtNum } from "../lib/format";
 
-interface Item { id: string | number; name: string; kind: string; size_kb: number; sent_kb: number; packets_total?: number; packets_done?: number }
+interface Item {
+  id: string | number; name: string; kind: string; size_kb: number; sent_kb: number; packets_total?: number; packets_done?: number;
+  packets_lost?: number; packets_resent?: number; cells?: string; // phase 11
+}
+
+const CELL_CLS: Record<string, string> = { o: "on", x: "lost", r: "on resent", ".": "" };
 
 export function PacketGrid({ it }: { it: Item }) {
   const total = Math.max(1, Math.min(400, it.packets_total ?? Math.ceil(it.size_kb / 0.2)));
   const done = it.packets_total ? (it.packets_done ?? 0) * (total / it.packets_total) : (it.sent_kb / Math.max(1e-9, it.size_kb)) * total;
-  const cols = Math.ceil(Math.sqrt(total * 2));
+  const cells = it.cells && it.cells.length ? it.cells : null;     // phase 11: per-cell fragment states from the backend
+  const n = cells ? cells.length : total;
+  const cols = Math.ceil(Math.sqrt(n * 2));
+  const lost = it.packets_lost ?? 0, res = it.packets_resent ?? 0;
   return (
-    <div className="pk" title={`${it.name}: ${fmtNum(it.sent_kb)} / ${fmtNum(it.size_kb)} kB${it.packets_total ? `, ${it.packets_done ?? 0} / ${it.packets_total} packets` : ""}`}>
-      <div className="pk-top"><span>{it.kind.includes("large") || it.kind === "hq" ? "▣" : "▢"} {it.name}</span><span className="dim">{Math.round((done / total) * 100)} %</span></div>
+    <div className="pk" title={`${it.name}: ${fmtNum(it.sent_kb)} / ${fmtNum(it.size_kb)} kB${it.packets_total ? `, ${it.packets_done ?? 0} / ${it.packets_total} packets` : ""}`
+      + (cells ? `\nred = lost, waiting to be re-sent (${lost}); amber = received after a re-send (${res})` : "")}>
+      <div className="pk-top">
+        <span>{it.kind.includes("large") || it.kind === "hq" ? "▣" : "▢"} {it.name}
+          {lost > 0 && <span className="lostn">✕{lost}</span>}{res > 0 && <span className="resn">↻{res}</span>}</span>
+        <span className="dim">{Math.round(((it.packets_total ? (it.packets_done ?? 0) / it.packets_total : done / total)) * 100)} %</span>
+      </div>
       <div className="pk-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
-        {Array.from({ length: total }, (_, i) => <i key={i} className={i < Math.floor(done) ? "on" : ""} />)}
+        {cells
+          ? Array.from(cells, (c, i) => <i key={i} className={CELL_CLS[c] ?? ""} />)
+          : Array.from({ length: total }, (_, i) => <i key={i} className={i < Math.floor(done) ? "on" : ""} />)}
       </div>
     </div>
   );
@@ -39,7 +54,9 @@ export function DownlinkItems({ max = 8 }: { max?: number }) {
   );
 }
 
-interface Img { id: string | number; met: number; utc?: string; lat?: number; lon?: number; kind: string; size_kb: number; state?: string; on_ground?: boolean; received_fraction?: number; url?: string }
+interface Img { id: string | number; met: number; utc?: string; lat?: number; lon?: number; kind: string; size_kb: number; state?: string; on_ground?: boolean; received_fraction?: number; url?: string;
+  camera?: { iso?: number; shutter_ms?: number; smear_px?: number; sun_el_deg?: number | null; verdict?: string; ok?: boolean } | null }   // phase 12 camera check
+
 
 export function Gallery() {
   const [imgs, setImgs] = useState<Img[] | null>(null);
@@ -57,8 +74,9 @@ export function Gallery() {
     <div className="gallery">
       <div className="pgroup-name">IMAGES ON THE GROUND</div>
       {imgs === null && <div className="dim rsmall">Image store not available (phase7-ops backend).</div>}
-      {imgs && !imgs.length && <div className="dim rsmall">No pictures yet.</div>}
-      {(imgs ?? []).slice().reverse().map((i) => (
+      {imgs && !imgs.some((i) => i.on_ground) && <div className="dim rsmall">No pictures on the ground yet.</div>}
+      {/* phase 20: only the last three images that reached the ground */}
+      {(imgs ?? []).filter((i) => i.on_ground).slice(-3).reverse().map((i) => (
         <div key={String(i.id)} className="g-item" onClick={() => i.on_ground && i.url && setBig(i)}>
           {i.on_ground && i.url ? <img src={i.url} alt="" /> : (
             <div className="g-ph"><span>{i.state ?? "on board"}</span>

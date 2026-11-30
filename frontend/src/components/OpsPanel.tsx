@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { rest, setOps, store, useVersion } from "../lib/store";
 import { DEG, fmtDur, fmtMet, fmtUtc } from "../lib/format";
 import { DownlinkItems } from "./Downlink";
-import type { OpsArg, OpsCommandDef, OpsState } from "../lib/types";
+import type { OpsArg, OpsCommandDef, OpsFault, OpsState } from "../lib/types";
 
 const STATE_CLS: Record<string, string> = {
-  pending_uplink: "st-standby", uplinked: "st-active", executed: "pos", failed: "neg", cancelled: "zero",
+  pending_uplink: "st-standby", uplinked: "st-active", executed: "pos", failed: "lv-red", cancelled: "zero",
 };
 
 /** Parse a MET text: seconds, "hh:mm:ss", "Nd hh:mm:ss", or "+600" relative to now. */
@@ -78,6 +78,7 @@ export default function OpsPanel() {
         {err && <div className="perr">{err}</div>}
       </div>
       <div className="ops-col ops-mid">
+        {ops.faults !== undefined && ops.faults !== null && <FaultsPanel faults={ops.faults} met={met} onErr={setErr} />}
         <div className="pgroup-name">SCHEDULE ({ops.schedule.length})</div>
         <table className="grid ops-sched">
           <thead><tr><th>ID</th><th>COMMAND</th><th>ARGS</th><th>EXEC MET</th><th>VIA</th><th>STATE</th><th /></tr></thead>
@@ -103,6 +104,51 @@ export default function OpsPanel() {
         {!ops.queue.length && <div className="dim rsmall">Queue empty.</div>}
         <NextPasses />
       </div>
+    </div>
+  );
+}
+
+/** Phase 11 C: fault injection panel: active faults (truth only) with clear, and a quick inject. */
+function FaultsPanel({ faults, met, onErr }: { faults: OpsFault[]; met: number; onErr: (e: string | null) => void }) {
+  const keys = [...store.params.values()].filter((p) => p.entity === "faults" && p.group !== "fault settings");
+  const [key, setKey] = useState(keys[0]?.id.slice(7) ?? "");
+  const [value, setValue] = useState("");
+  const [dur, setDur] = useState("");
+  const p = store.params.get(`faults.${key}`);
+  const send = async (command: string, args: Record<string, unknown>) => {
+    try { await rest("POST", "/api/ops/command", { command, args, exec_met: null, via: "direct" }); onErr(null); }
+    catch (e) { onErr(String((e as Error).message)); }
+  };
+  return (
+    <div className="faults">
+      <div className="pgroup-name">FAULTS <span className="dim">sim-side · truth only · {faults.length} active</span>
+        {faults.length > 0 && <button className="chip" onClick={() => send("clear_fault", { fault: "all" })}>clear all</button>}
+      </div>
+      {faults.map((f) => (
+        <div key={f.fault} className="flt-row" title={store.params.get(`faults.${f.fault}`)?.description ?? ""}>
+          <span className="flt-dot" /> <b className="mono">{f.fault}</b> <span className="mono">{f.value}</span>
+          <span className="dim mono rsmall">since {fmtMet(f.since_met)}{f.until_met != null ? ` · ends in ${fmtDur(Math.max(0, f.until_met - met))}` : ""}</span>
+          <button className="chip" onClick={() => send("clear_fault", { fault: f.fault })}>clear</button>
+        </div>
+      ))}
+      {!faults.length && <div className="dim rsmall">No faults injected.</div>}
+      <div className="ops-arg flt-inject">
+        <select className="vt-select" value={key} onChange={(e) => { setKey(e.target.value); setValue(""); }}>
+          {keys.map((k) => <option key={k.id} value={k.id.slice(7)}>{k.id.slice(7)}</option>)}
+        </select>
+        {p?.options ? (
+          <select className="vt-select" value={value || p.options.find((o) => o !== p.default) || ""} onChange={(e) => setValue(e.target.value)}>
+            {p.options.filter((o) => o !== p.default).map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        ) : p?.type !== "bool" ? (
+          <input className="pinput" style={{ width: 60 }} placeholder={p?.display_unit ?? ""} value={value} onChange={(e) => setValue(e.target.value)} />
+        ) : null}
+        <input className="pinput" style={{ width: 64 }} placeholder="for s" title="Duration in seconds (empty = until cleared)" value={dur} onChange={(e) => setDur(e.target.value)} />
+        <button className="btn accent" onClick={() => send("inject_fault", {
+          fault: key, value: p?.options ? (value || p.options.find((o) => o !== p.default)) : value, duration: dur ? Number(dur) : 0,
+        })}>INJECT</button>
+      </div>
+      <div className="dim rsmall">Timed faults: use the command composer (Inject fault, AT MET).</div>
     </div>
   );
 }

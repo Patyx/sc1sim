@@ -116,6 +116,40 @@ def test_determinism_with_seed():
     RESULTS["determinism"] = "identical after 6000 ticks (chunked), different with another seed"
 
 
+def _est_run(over, max_s=3 * 3600, need=600):
+    """Run with the estimator until ``need`` sun-aided seconds; returns (errors while sun-aided, sim)."""
+    sim = Simulation(module_classes=PHASE2)
+    sim.start_mission(dict({"adcs.estimator": "estimator", "sc.deployed": True, "att.model": "dynamic",
+                            "adcs.mode": "detumble", "adcs.detumble_next": "stay",
+                            "att.tipoff_rate": math.radians(1.0)}, **over))
+    tm = sim.tm
+    sun = tm._ch["adcs.est_status"].enum.index("sun-aided")
+    errs = []
+    sim.run_ticks(2)                    # phase 12-13: mag + Sun from the first step (5 Hz), so read the error after one ADCS step
+    first = tm.get("adcs.est_err")
+    while len(errs) < need and sim.clock.met < max_s:
+        sim.run_ticks(10)
+        if round(tm.get("adcs.est_status")) == sun:
+            errs.append(tm.get("adcs.est_err"))
+    return first, errs, sim
+
+
+def test_estimator_converges_from_wrong_attitude():
+    """phase 11 D: from a 40 deg wrong start (no TRIAD), the MEKF converges once the Sun is visible."""
+    first, errs, sim = _est_run({"adcs.est_triad_init": False, "adcs.est_init_err": math.radians(40)})
+    assert len(errs) == 600
+    final = float(np.median(errs[-100:]))
+    berr = sim.tm.get("adcs.bias_err")
+    RESULTS["estimator"] = (f"start error {math.degrees(first):.1f} deg -> {math.degrees(final):.2f} deg after "
+                            f"600 s sun-aided; gyro bias error {math.degrees(berr):.4f} deg/s "
+                            f"(true bias {math.degrees(np.linalg.norm(sim.module('adcs').bias)):.4f})")
+    assert math.degrees(first) > 25 and math.degrees(final) < 2.0   # phase 12: one step of mag + Sun already pulls 40 -> ~31 deg
+    assert berr < np.linalg.norm(sim.module("adcs").bias)          # the bias estimate is closer than zero
+    # with TRIAD start, even a 120 deg wrong guess is replaced at the first sun fix
+    first2, errs2, _ = _est_run({"adcs.est_init_err": math.radians(120)}, need=60)
+    assert math.degrees(first2) > 50 and math.degrees(max(errs2)) < 5.0   # phase 12: mag updates already act before the fix
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import Fixed from "./Fixed";
 import { grabFrame, SceneManager, type ViewName } from "../viewer/SceneManager";
 import type { OrbitView } from "../viewer/OrbitView";
 import { overlayInfo } from "../viewer/SatelliteView";
@@ -9,6 +10,8 @@ import { realStatus } from "../viewer/earth";
 import { DEG, fmtNum } from "../lib/format";
 import { cmapGradient } from "../lib/colormap";
 import GroundView from "./GroundView";
+import Navball from "./Navball";
+import { saaLevel } from "../lib/saa";
 import { entityStatus } from "./Overview";
 import { subsystemStates } from "../lib/states";
 
@@ -42,65 +45,82 @@ export default function Viewer() {
   useEffect(() => sm.current?.view<OrbitView>("orbit")?.setFollow(follow), [follow]);
 
   return (
-    <div className="viewer">
+    <div className={"viewer view-" + view + ((view === "camera" || view === "satellite") && manualOn() && store.settings.showHud && store.settings.navball ? " nb-on" : "")
+      + (view === "satellite" && store.overlay !== "none" ? " legend-on" : "")}>
       <div className="view-tabs">
         {TABS.map(([k, l]) => (
           <button key={k} className={"tab" + (view === k ? " on" : "")} onClick={() => setView(k)}>{l}</button>
         ))}
-        <div className="spacer" />
-        {view !== "ground" && (
-          <>
-            <span className="seg" title="Earth rendering: map look or realistic textures (assets/ day, night lights, clouds)">
-              <button className={!store.settings.realistic ? "on" : ""} onClick={() => setSettings({ realistic: false })}>MAP</button>
-              <button className={store.settings.realistic ? "on" : ""} onClick={() => setSettings({ realistic: true })}>REALISTIC</button>
-            </span>
-            {store.settings.realistic && (
-              <button className={"chip" + (store.settings.clouds ? " on" : "")} title="Cloud layer" onClick={() => setSettings({ clouds: !store.settings.clouds })}>CLOUDS</button>
-            )}
-            {store.settings.realistic && realStatus.state === "missing" && (
-              <span className="vt-note" title={`Not found in assets/: ${realStatus.missing.join(", ")}`}>textures missing in assets/ – current look</span>
-            )}
-            {store.settings.realistic && realStatus.state === "ok" && realStatus.missing.length > 0 && (
-              <span className="vt-note" title={realStatus.missing.join(", ")}>{realStatus.missing.length} texture(s) missing</span>
-            )}
-            {store.settings.realistic && realStatus.state === "loading" && <span className="vt-note dim">loading textures…</span>}
-          </>
-        )}
-        {(view === "orbit" || view === "satellite") && (
-          <button className={"chip" + (store.fieldLines ? " on" : "")} title="Geomagnetic field lines"
-            onClick={() => setUi({ fieldLines: !store.fieldLines })}>B FIELD</button>
-        )}
-        {view === "satellite" && (
-          <>
-            <span className="vt-label">OVERLAY</span>
-            <select className="vt-select" value={store.overlay} onChange={(e) => setUi({ overlay: e.target.value as Overlay })}>
-              {OVERLAYS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-            </select>
-            {store.overlay === "temp" && (
-              <span className="seg" title="Relative: colours span the current min..max. Absolute: each part coloured within its own operating limits (0 = min, 1 = max).">
-                <button className={!store.tempAbsolute ? "on" : ""} onClick={() => setTempAbsolute(false)}>REL</button>
-                <button className={store.tempAbsolute ? "on" : ""} onClick={() => setTempAbsolute(true)}>ABS</button>
-              </span>
-            )}
-            <button className={"chip" + (store.xray || store.overlay !== "none" ? " on" : "")}
-              title="Translucent shell, internal blocks visible (always on with an overlay)"
-              onClick={() => setUi({ xray: !store.xray })}>X-RAY</button>
-          </>
-        )}
-        {view === "satellite" && (
-          <span className="seg" title="BODY: camera turns with the satellite. STABLE: camera fixed in the orbit frame (velocity right, zenith up), the satellite rotates in front of it.">
-            <button className={!store.settings.satStable ? "on" : ""} onClick={() => setSettings({ satStable: false })}>BODY</button>
-            <button className={store.settings.satStable ? "on" : ""} onClick={() => setSettings({ satStable: true })}>STABLE</button>
-          </span>
-        )}
-        {view === "camera" && <TakePicture />}
-        {view === "orbit" && (
-          <button className={"chip" + (follow ? " on" : "")} onClick={() => setFollow(!follow)}>FOLLOW SAT</button>
-        )}
       </div>
       <div className="view-host" ref={host}
+        onPointerMove={(e) => { if (view === "orbit" && follow && (e.buttons & 2)) setFollow(false); }}
         onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const z = store.settings.uiScale; setMouse({ x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z }); }}
         onMouseLeave={() => setMouse(null)} />
+      {/* phase 19: view options as a vertical list in the top-right corner of the viewport */}
+      {view !== "ground" && (
+        <div className="view-opts">
+          {/* phase 20: look and camera first, then what is drawn */}
+          <span className="seg" title="Earth rendering: map look or realistic textures (assets/ day, night lights, clouds)">
+            <button className={!store.settings.realistic ? "on" : ""} onClick={() => setSettings({ realistic: false })}>MAP</button>
+            <button className={store.settings.realistic ? "on" : ""} onClick={() => setSettings({ realistic: true })}>REALISTIC</button>
+          </span>
+          {store.settings.realistic && realStatus.state === "missing" && (
+            <span className="vt-note" title={`Not found in assets/: ${realStatus.missing.join(", ")}`}>textures missing in assets/</span>
+          )}
+          {store.settings.realistic && realStatus.state === "ok" && realStatus.missing.length > 0 && (
+            <span className="vt-note" title={realStatus.missing.join(", ")}>{realStatus.missing.length} texture(s) missing</span>
+          )}
+          {store.settings.realistic && realStatus.state === "loading" && <span className="vt-note dim">loading textures…</span>}
+          {view === "satellite" && (
+            <span className="seg vo-cam" title="View camera. BODY: turns with the satellite. STABLE: fixed in the orbit frame (velocity right, zenith up), the satellite rotates in front of it.">
+              <i className="vo-ic"><CamIcon /></i>
+              <button className={!store.settings.satStable ? "on" : ""} onClick={() => setSettings({ satStable: false })}>BODY</button>
+              <button className={store.settings.satStable ? "on" : ""} onClick={() => setSettings({ satStable: true })}>STABLE</button>
+            </span>
+          )}
+          {view === "satellite" && (
+            <>
+              <div className="vo-row"><span className="vt-label">OVERLAY</span>
+                <select className="vt-select" value={store.overlay} onChange={(e) => setUi({ overlay: e.target.value as Overlay })}>
+                  {OVERLAYS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                </select></div>
+              {store.overlay === "temp" && (
+                <span className="seg" title="Relative: colours span the current min..max. Absolute: each part coloured within its own operating limits (0 = min, 1 = max).">
+                  <button className={!store.tempAbsolute ? "on" : ""} onClick={() => setTempAbsolute(false)}>REL</button>
+                  <button className={store.tempAbsolute ? "on" : ""} onClick={() => setTempAbsolute(true)}>ABS</button>
+                </span>
+              )}
+              <button className={"chip" + (store.xray || store.overlay !== "none" ? " on" : "")}
+                title="Translucent shell, internal blocks visible (always on with an overlay)"
+                onClick={() => setUi({ xray: !store.xray })}>X-RAY</button>
+            </>
+          )}
+          {(view === "orbit" || view === "satellite") && (
+            <button className={"chip" + (store.fieldLines ? " on" : "")} title="Geomagnetic field lines"
+              onClick={() => setUi({ fieldLines: !store.fieldLines })}>MAGNETIC FIELD</button>
+          )}
+          {view === "satellite" && (
+            <>
+              <button className={"chip" + (store.settings.ghost ? " on" : "")} title="ADCS ghost: the attitude the controllers believe (adcs.q_est), drawn in the true body frame, with a 3-sigma cone on its +Z"
+                onClick={() => setSettings({ ghost: !store.settings.ghost })}>ADCS GHOST</button>
+              <button className={"chip" + (store.settings.viewIcons ? " on" : "")} title="Subsystem icons on the satellite (state of each component; hover or click one) and the battery heater mark"
+                onClick={() => setSettings({ viewIcons: !store.settings.viewIcons })}>COMPONENT ICONS</button>
+              <button className={"chip" + (!store.settings.cleanSat ? " on" : "")} title="Vectors and overlays (axes, Sun / nadir / velocity vectors, torque and rate arcs, ghost, field, link). Off: only the satellite (the component icons have their own button)"
+                onClick={() => setSettings({ cleanSat: !store.settings.cleanSat })}>VECTORS</button>
+            </>
+          )}
+          {view === "orbit" && (
+            <>
+              <button className={"chip" + (follow ? " on" : "")} title="Keep the satellite centred (a right-button drag pans away and turns this off)" onClick={() => setFollow(!follow)}>FOLLOW SAT</button>
+              <button className={"chip vo-icchip" + (store.settings.showFootprint ? " on" : "")} title="Camera (+Z) field of view on the ground, boresight and where each image was taken"
+                onClick={() => setSettings({ showFootprint: !store.settings.showFootprint })}><CamIcon /> FOOTPRINT</button>
+              <button className={"chip" + (store.settings.showSaa ? " on" : "")} title="South Atlantic Anomaly (approximate outline at ~500 km): higher radiation, more single-event upsets"
+                onClick={() => setSettings({ showSaa: !store.settings.showSaa })}>SAA</button>
+            </>
+          )}
+          {view === "camera" && <ArcGadget />}
+        </div>
+      )}
       {view === "satellite" && mouse && store.hovered && <HoverBox id={store.hovered} x={mouse.x} y={mouse.y} />}
       {view === "orbit" && <OrbitHud />}
       {view === "satellite" && <SatHud />}
@@ -108,7 +128,9 @@ export default function Viewer() {
       {view === "ground" && <div className="view-overlay"><GroundView /></div>}
       {view === "camera" && <CamHud />}
       {view === "camera" && <CamManual />}
+      {view === "camera" && <TakePicture />}
       {(view === "camera" || view === "satellite") && <ManualKeys />}
+      {(view === "camera" || view === "satellite") && manualOn() && store.settings.showHud && <Navball className={"nb-" + view} />}
     </div>
   );
 }
@@ -135,9 +157,13 @@ function OrbitHud() {
       <Row k="Beta angle" v={`${(tm1("env.beta") * DEG).toFixed(0)}°`} tip="Angle between the Sun and the orbit plane (env.beta)" />
       <Row k="Local time" v={`${fmtNum(tm1("env.lst") / 3600)} h`} tip="Mean local solar time below the satellite (env.lst)" />
       <Row k="Period" v={`${fmtNum(tm1("orbit.period") / 60)} min`} tip="Orbital period (orbit.period)" />
+      <Row k="SAA" v={saaLevel(tm1("orbit.lat") * DEG, tm1("orbit.lon") * DEG) >= 0.5 ? "INSIDE" : "outside"} tip="South Atlantic Anomaly (approximate outline, display only)" />
       <div className="hud-legend">
         <span><i style={{ background: "#ffb347" }} />SC / GS</span>
         <span><i style={{ background: "#5ad1e6" }} />TRACK</span>
+        <span><i style={{ background: "#4a62e0" }} />SHADOW</span>
+        <span><i style={{ background: "#ff4fb8" }} />NEXT PASS</span>
+        {store.settings.showFootprint && <span><i style={{ background: "#ff8c42" }} />FOOTPRINT</span>}
         <span><i style={{ background: marginCss() }} />LINK</span>
         {store.fieldLines && <span><i style={{ background: "#9dff6a" }} />B</span>}
       </div>
@@ -170,6 +196,7 @@ function SatHud() {
       {b && <Row k="Field |B|" v={`${fmtNum(Math.hypot(b[0], b[1], b[2]) * 1e6)} µT`} tip="att.b_b: geomagnetic field strength at the satellite" />}
       <Row k="Sunlight" v={`${(tm1("env.sun_fraction") * 100).toFixed(0)} %`} tip="env.sun_fraction: visible part of the solar disc" />
       <Row k="Attitude" v={vecTxt(q, (x) => x.toFixed(2))} tip="att.q_bi: quaternion w x y z rotating body vectors into the inertial frame" />
+      <EstimatorChip />
       <div className="hud-legend">
         <span><i style={{ background: "#ffc14d" }} />SUN</span>
         <span><i style={{ background: "#5ad1e6" }} />NADIR / ω</span>
@@ -214,11 +241,42 @@ function CamHud() {
         <Row k="Sun angle" v={`${sunAng.toFixed(0)}°${sunAng < fov / 2 && tm1("env.sun_fraction") > 0 ? " IN FOV" : ""}`} tip="Angle between the boresight and the Sun" />
         <Row k="Light" v={["SUNLIT", "PENUMBRA", "UMBRA"][Math.round(tm1("env.eclipse"))] ?? "—"} tip="env.eclipse" />
         {inView && <Row k="Link margin" v={`${fmtNum(tm1("comms.margin"))} dB`} tip="comms.margin: downlink margin (link line colour)" />}
+        <CamExposure />
         <div className="hud-legend"><span className="dim">view along +Z, +Y up</span></div>
       </Hud>
       <DeadzoneHud />
-      <ArcGadget />
       <div className="cam-reticle" />
+    </>
+  );
+}
+
+/** phase 18: live camera check (same model as at capture, physics/camera.py): exposure and smear
+ *  a picture taken now would get. Polled once a second. */
+interface CamNow { iso?: number; shutter_ms?: number; exposure?: number; smear_px?: number; sun_el_deg?: number | null; mode?: string; verdict?: string }
+function CamExposure() {
+  const [c, setC] = useState<CamNow | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => rest<CamNow>("GET", "/api/camera/now").then((r) => alive && setC(r)).catch(() => alive && setC(null));
+    poll();
+    const t = setInterval(poll, 1000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  if (!c || c.iso == null) return null;
+  const v = c.verdict ?? "";
+  const ev = c.exposure && c.exposure > 0 ? Math.log2(c.exposure) : -Infinity;
+  const evTxt = isFinite(ev) ? `${ev >= 0 ? "+" : "−"}${Math.abs(ev).toFixed(1)} EV` : "no light";
+  return (
+    <>
+      <Row k={`ISO (${c.mode === "manual" ? "manual" : "auto"})`} v={String(c.iso)} tip="camera.exposure_mode, camera.iso: sensor gain a picture taken now would use" />
+      <Row k="Shutter" v={`${fmtNum(c.shutter_ms ?? 0)} ms`} tip="Exposure time a picture taken now would use" />
+      <div className={/exposed/.test(v) ? "lv-amber" : ""}>
+        <Row k="Exposure" v={evTxt} tip="Against a correct exposure (0 EV); camera.under_exposure / over_exposure set the limits" />
+      </div>
+      <div className={/smear/.test(v) ? "lv-amber" : ""}>
+        <Row k="Smear" v={`${fmtNum(c.smear_px ?? 0)} px`} tip="Image motion during the exposure, pixels (camera.smear_max is the limit)" />
+      </div>
+      <Row k="Sun at target" v={c.sun_el_deg == null ? "—" : `${c.sun_el_deg.toFixed(0)}°`} tip="Sun elevation where the boresight meets the Earth" />
     </>
   );
 }
@@ -234,12 +292,12 @@ function DeadzoneHud() {
   const col = ["#ff6b6b", "#7cff7c", "#6ba8ff"];
   return (
     <div className="hud hud-dz">
-      <div className="hud-title">FIELD / DEADZONE {inDz && <span className="neg" style={{ marginLeft: 6 }}>IN DEADZONE</span>}</div>
+      <div className="hud-title">FIELD / DEADZONE {inDz && <span className="lv-red" style={{ marginLeft: 6 }}>IN DEADZONE</span>}</div>
       {auth && ["X", "Y", "Z"].map((a, k) => (
         <div className="hud-row" key={a} title={`Torque authority about body ${a}: share of the maximum torque the field allows about this axis right now (adcs.auth)`}>
           <span>Authority {a}</span>
           <span className="ap-auth" style={{ width: 60, marginLeft: "auto", marginRight: 6 }}><i style={{ width: `${Math.max(0, Math.min(1, auth[k])) * 100}%`, background: col[k] }} /></span>
-          <b className="num">{(auth[k] * 100).toFixed(0)}%</b>
+          <b className="num"><Fixed id={`dz-auth${k}`} text={`${(auth[k] * 100).toFixed(0)}%`} /></b>
         </div>
       ))}
       <Row k="Needed axis vs B" v={`${efa.toFixed(0)}°`} tip="adcs.err_field_angle: angle between the rotation the controller needs and the field line; inside adcs.deadzone_cone it cannot be produced now" />
@@ -281,8 +339,8 @@ function ArcGadget() {
             {arc(14, tmax > 0 ? tq[k] / tmax : 0, "#ff7a3d", "t")}
             <text x={30} y={34} textAnchor="middle" fill="#c9d4da" fontSize={11}>{"XYZ"[k]}</text>
           </svg>
-          <div className="num">{(w[k] * DEG).toFixed(2)}°/s</div>
-          <div className="num" style={{ color: "#ff9a5d" }}>{fmtNum(tq[k] * 1e6, 3)} µN·m</div>
+          <div className="num"><Fixed id={`arc-w${k}`} text={`${(w[k] * DEG).toFixed(2)}°/s`} /></div>
+          <div className="num" style={{ color: "#ff9a5d" }}><Fixed id={`arc-t${k}`} text={`${fmtNum(tq[k] * 1e6, 3)} µN·m`} /></div>
         </div>
       ))}
     </div>
@@ -305,7 +363,7 @@ export function ParamSelect({ id, label, tip }: { id: string; label: string; tip
 
 function Row({ k, v, tip }: { k: string; v: string; tip?: string }) {
   return (
-    <div className="hud-row" title={tip}><span>{k}</span><b className="num">{v}</b></div>
+    <div className="hud-row" title={tip}><span>{k}</span><b className="num"><Fixed id={k} text={v} /></b></div>
   );
 }
 
@@ -337,6 +395,20 @@ export function TorquerSwitches({ compact = false, keys = false }: { compact?: b
 
 /** Camera view looks along +Z with +Y up (screen right = -X): [negative key, positive key] per body axis.
  *  W nose up (-X), S down (+X); A left (+Y), D right (-Y); Q roll left (-Z), E roll right (+Z). */
+/** phase 12: attitude estimator status, its true error and its own 1-sigma (ghost colours). */
+function EstimatorChip() {
+  if (!store.channels.has("adcs.est_status")) return null;
+  const st = store.channels.get("adcs.est_status")?.enum?.[Math.round(tm1("adcs.est_status"))] ?? "—";
+  const on = store.params.get("adcs.estimator")?.value === "estimator";
+  const cls = st === "sun-aided" ? "ok" : st === "mag+gyro" ? "info" : st === "gyro-only" || st === "init" ? "warn" : "";
+  return (
+    <div className="est-chip" title="adcs.est_status / adcs.est_err (truth) / adcs.est_sigma (filter's own). GHOST in the toolbar draws the estimate.">
+      <span className={"badge " + cls}>{on ? `EST ${st.toUpperCase()}` : "TRUTH+NOISE"}</span>
+      <span className="mono">err {(tm1("adcs.est_err") * DEG).toFixed(2)}° · σ {(tm1("adcs.est_sigma") * DEG).toFixed(2)}°</span>
+    </div>
+  );
+}
+
 const CAM_KEYS = [["W", "S"], ["D", "A"], ["Q", "E"]];
 
 /** phase 8: Camera view manual control, reaction-wheel style: hold a key to command a rate about that
@@ -454,17 +526,30 @@ function TakePicture() {
   const STATE: Record<string, string> = { queued: "queued", capturing: "◉ capturing (1 s)…", compressing: "⧗ processing (20 s, full CPU)…",
     stored: "▣ stored on board", downlinking: "⇣ downlinking", on_ground: "✓ on the ground", failed: "✕ failed" };
   const status = cap ? "◉ capturing (1 s)…" : zip ? "⧗ processing (20 s, full CPU)…" : msg ?? (last ? `last ${last.kind}: ${STATE[last.state] ?? last.state}` : "");
+  // phase 16: box in the bottom-right corner of the camera view (status, storage, big buttons)
   return (
-    <>
-      {status && <span className="vt-note">{status}</span>}
+    <div className="cam-box">
+      <div className="cam-box-status">{status || <span className="dim">camera ready</span>}</div>
       {isFinite(usedMB) && (
         <span className="store-bar" title="On-board storage used / capacity">
           <span style={{ width: `${Math.min(100, (usedMB / capMB) * 100)}%` }} /><i>{usedMB.toFixed(2)} / {capMB.toFixed(0)} MB</i>
         </span>
       )}
-      <button className="chip take-pic" disabled={cap || zip} onClick={() => shoot("small")} title="Take a small picture (current camera view)">◉ SMALL</button>
-      <button className="chip take-pic" disabled={cap || zip} onClick={() => shoot("large")} title="Take a large picture (current camera view)">◉ LARGE</button>
-    </>
+      <div className="cam-box-btns">
+        <button className="take-pic" disabled={cap || zip} onClick={() => shoot("small")} title="Take a small picture (current camera view)"><CamIcon /> SMALL</button>
+        <button className="take-pic" disabled={cap || zip} onClick={() => shoot("large")} title="Take a large picture (current camera view)"><CamIcon /> LARGE</button>
+      </div>
+    </div>
+  );
+}
+
+/** phase 16: small camera glyph for the picture buttons. */
+function CamIcon() {
+  return (
+    <svg className="cam-ic" width="16" height="13" viewBox="0 0 16 13" aria-hidden="true">
+      <path d="M1.5 3.5h3l1.2-2h4.6l1.2 2h3v8h-13z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+      <circle cx="8" cy="7.3" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+    </svg>
   );
 }
 
@@ -483,7 +568,7 @@ function HoverBox({ id, x, y }: { id: string; x: number; y: number }) {
       {st && <div><span>Power</span><b className={"num " + (st.power > 5e-4 ? "pos" : st.power < -5e-4 ? "neg" : "")}>{st.power > 5e-4 ? "+" : ""}{fmtNum(st.power * 1000)} mW</b></div>}
       {st && <div><span>State</span><b>{st.state}{st.aux ? ` · ${st.aux}` : ""}</b></div>}
       {ss && <div><span>Now</span><b>{ss.text}</b></div>}
-      {ss?.alarm ? <div><span>Alarm</span><b className={ss.alarm === 2 ? "neg" : "lv-amber"}>{ss.alarm === 2 ? "outside limits" : "near limit"}</b></div> : null}
+      {ss?.alarm ? <div><span>Alarm</span><b className={ss.alarm === 2 ? "lv-red" : "lv-amber"}>{ss.alarm === 2 ? "outside limits" : "near limit"}</b></div> : null}
     </div>
   );
 }

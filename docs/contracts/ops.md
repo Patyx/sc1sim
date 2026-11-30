@@ -291,7 +291,8 @@ and pass `orbit.ltan = ltan * 3600` in its overrides.
 ## 4. Onboard storage and images
 
 New entity `ops.data` (end of satellite.yaml): `storage_kb` 125000 kB
-(125 MB), `delete_after_downlink` true, `packet_bytes` 200 B (ASSUMED).
+(125 MB), `delete_after_downlink` true. (`packet_bytes` was removed in phase 11: packets are
+real fragments of the fixed framing in `physics/lora.py`, see comms.md.)
 Channels (entity obc / camera): `ops.storage_used`, `ops.storage_free` (kB),
 `ops.images_onboard`.
 
@@ -325,8 +326,9 @@ Records are part of the simulation state (cleared on restart, restored by load).
 
 Queue items in `GET /api/ops` / `slow.ops` now:
 `{id, name, kind: "log"|"image_small"|"image_large", size_kb, sent_kb, packets_total, packets_done}`
-with packets_total = ceil(size bytes / packet_bytes), packets_done =
-floor(sent bytes / packet_bytes). Presentation only: the byte-rate physics is
+with packets_total / packets_done from the comms fragment bookkeeping (phase 11; it was
+size / packet_bytes before), plus `packets_lost`, `packets_resent` and `cells`
+(docs/contracts/comms.md, Phase 11). Before phase 11 this was presentation only: the byte-rate physics was
 unchanged. (The initial `thumb`/`hq` items show as image_small/image_large but
 have no image record.) The `ops` object also gains
 `storage: {capacity_kb, used_kb, free_kb}` and `orbit: {beta_deg, eclipse_fraction}`.
@@ -468,3 +470,72 @@ and whenever the ephemeris changes. Sum = orbital period.
 
 Nothing tabled. Not done: a coarser step for the 1 s modules beyond what
 `timing.coarse_tick` gives (they all follow the one base tick).
+
+
+# Phase 11: fault injection
+
+Module `faults` (`modules/faults.py`, rate 1 s, **order 1**: before ops and the physics,
+so a fault applies to the same step). Entity `faults` ("Faults", end of
+satellite.yaml): one parameter per fault, plus four settings (group `fault settings`).
+
+| fault (param) | values | applied in | effect |
+|---|---|---|---|
+| `mtq_x/_y/_z` | none, stuck_zero, stuck_on, reversed | adcs, after saturation | axis dipole 0 / +mtq_dipole / -commanded (coils only drive while the ADCS is powered; on-window as usual); power follows the real dipole |
+| `mag` | none, dropout, bias_jump | adcs sensors | reads 0 / + `mag_bias_jump` in a random direction (drawn at injection, seeded) |
+| `gyro` | none, dropout, bias_jump | adcs sensors | reads 0 / + `gyro_bias_jump` in a random direction |
+| `css_dead` | bool | adcs sensors | all photodiodes 0, no sun vector |
+| `deploy_wing_xp/_xm/_antenna` | bool | ops deploy | every burn of that element fails ("<e> not released (attempt N)") |
+| `mppt_dead` | none, zm, ym, yp, xp, xm | eps | that MPPT's cells deliver 0 (sunlight stays as heat); eps event "MPPT k: no output with ... mW of sunlight" once |
+| `panel_degraded` | none, faces, wing_xp, wing_xm | eps | cell output x `panel_factor` (a wing: both sides) |
+| `radio_silent` | bool | comms | no TX, no RX: dl/ul not ok, link down, packet in flight returned for re-send, power = p_rx |
+| `radio_reset` | bool (self-clearing) | comms | silent for `radio_reset_time`, then back at the start SF ("Radio transmitting again") |
+| `tx_degrade` | dB | comms | downlink TX power (budget and RF out) minus this; DC power unchanged |
+| `heater` | none, stuck_on, stuck_off | thermal | relay ignores thermostat and AUTO/ON/OFF; event "Battery heater stuck ON/OFF: commanded ..." once |
+| `thermistor_offset` | K | thermal | `thermal.t_batt` (reading, ground-visible) and the thermostat use true + offset |
+| `obc_reboot` | bool (one-shot) | ops | uplinked (waiting) commands fail "lost in OBC reboot"; outside pre-deploy/deploy: safe mode, held (no SOC auto-recovery) until a `set_mode` command; `adcs.mode = detumble` |
+
+Channels (entity `faults`, all truth only): `faults.mtq[3]` (codes), `faults.mag`,
+`faults.mag_bias[3]`, `faults.gyro`, `faults.gyro_bias[3]`, `faults.css_dead`,
+`faults.deploy[3]`, `faults.mppt_dead`, `faults.panel`, `faults.panel_factor`,
+`faults.radio_silent` (fault or reset window), `faults.tx_degrade`, `faults.heater`,
+`faults.therm_offset`, `faults.obc_reboots` (counter, ops reacts on increments),
+`faults.active`. The affected modules read them (marked "phase 11 C"); each hook is
+skipped when the faults module is not loaded. Ground knowledge: `thermal.t.battery`
+(true node) is now truth only, so the ground sees the battery through its thermistor.
+
+Commands (sim-side; `ops/defs.py`; always delivered directly, `via` is ignored):
+`inject_fault {fault, value?, duration?}` (value in the parameter's display unit; empty
+= on / first non-none option; float faults need a value; duration s > 0 = auto-clear),
+`clear_fault {fault | "all"}`. `exec_met` works as for any command (timed injection).
+A plain parameter edit (Inspector, PARAMS, `set_param`) injects / clears too.
+Events kind `fault`: "Fault injected: faults.<k> = <v>" (warn), "Fault cleared",
+"Fault duration over", "Fault active at mission start". The `ops` object (GET /api/ops,
+slow message) gains `faults: [{fault, value, since_met, until_met}]` (active ones).
+UI: OPS tab FAULTS panel (active faults, clear / clear all, quick inject with duration),
+LOG category *faults*.
+
+Not handled: faults during the coarse time step behave the same but at the coarse
+resolution; the stuck-on coil acts in the torquer on-window only; the BMS charge
+inhibit still uses the true battery temperature. (Phase 12: an OBC reboot now has a
+downtime, see below.)
+Assumed: bias jumps 5 uT and 0.5 deg/s, degraded panel 50 %, radio reset 30 s.
+
+# Phase 12: OBC reboot downtime, camera check
+
+* OBC reboot (`faults.obc_reboot`): every system except the EPS is down for
+  `faults.obc_reboot_time` (channel `faults.obc_down`): the radio-silent window
+  (`faults.radio_silent`) covers it, so comms returns at the start SF; ops enters safe
+  mode, sets `adcs.mode = off` (the estimator restarts), rejects commands ("OBC
+  rebooting"); when the window ends `adcs.mode = detumble` and "OBC back up" is logged.
+  Uplinked on-board commands are lost; stored images and the downlink queue survive. In
+  pre-deploy / deploy only the radio window applies.
+* Camera check (`physics/camera.py`), run in `_start_capture`, stored as `image.camera`:
+  boresight (+Z) ray to the Earth sphere; Sun elevation at that point; scene luminance
+  L = sun_illuminance sin(sun_el) scene_albedo / pi (night_luminance below the horizon,
+  0 off the Earth); exposure ratio L S t / (N^2 K), K = 12.5; auto exposure: iso_min,
+  shutter up to ae_shutter_max, ISO up to iso_max, shutter up to shutter_max, at least
+  shutter_min; manual uses camera.iso / camera.shutter. Smear px = |image-motion rate
+  across the boresight| x t / (pixel_pitch / focal_length); image motion = LOS rate to the
+  ground point (Earth rotation, satellite velocity) minus the body rate. Verdict flags: no
+  Earth, night at target, under / overexposed (`under_exposure`, `over_exposure`), smear
+  above `smear_max`, Sun inside the diagonal FOV. Logged; never blocks the capture.

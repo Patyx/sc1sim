@@ -5,6 +5,7 @@ Files (in ``config/``):
 * mission.yaml     mission, orbit, environment, ground-station entities; ``sim``
                    and ``server`` settings
 * model_map.yaml   OBJ body name -> entity id (used by the frontend only)
+* inspector.yaml   Inspector sections, colours and order per entity (phase 11; frontend only)
 
 Entity block::
 
@@ -53,6 +54,7 @@ class LoadedConfig:
     server: dict[str, Any]
     model_map: dict[str, Any]
     config_dir: Path
+    inspector: dict[str, Any] | None = None    # phase 11: config/inspector.yaml (frontend layout)
 
 
 def _read(path: Path) -> dict:
@@ -113,4 +115,5 @@ def load_config(config_dir: str | Path | None = None) -> LoadedConfig:
         if e.parent and e.parent not in seen:
             raise ValueError(f"entity {e.id}: unknown parent {e.parent}")
     model_map = _read(cdir / "model_map.yaml")
-    return LoadedConfig(entities, params, sim, server, model_map, cdir)
+    inspector = _read(cdir / "inspector.yaml")          # phase 11
+    return LoadedConfig(entities, params, sim, server, model_map, cdir, inspector)

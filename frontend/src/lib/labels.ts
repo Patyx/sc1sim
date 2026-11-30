@@ -26,6 +26,8 @@ export function shortDesc(d: string, max = 110): string {   // phase 10: CSS tru
 const CH_RULES: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^thermal\.t\.(\w+)$/, (m) => `${NODE_NAMES[m[1]] ?? m[1]} temperature`],
   [/^eps\.panel_(\w+)\.p_out$/, (m) => `${NODE_NAMES[m[1]] ?? m[1]} solar power`],
+  [/^eps\.panel_(\w+)\.p_avail$/, (m) => `${NODE_NAMES[m[1]] ?? m[1]} solar power available`],
+  [/^eps\.mppt_(\w+)\.p_avail$/, (m) => `MPPT ${NODE_NAMES[m[1]] ?? m[1]} output available`],
   [/^eps\.panel_(\w+)\.q_abs$/, (m) => `${NODE_NAMES[m[1]] ?? m[1]} absorbed heat`],
   [/^eps\.mppt_(\w+)\.p_out$/, (m) => `MPPT ${NODE_NAMES[m[1]] ?? m[1]} output`],
   [/^eps\.mppt_(\w+)\.p_in$/, (m) => `MPPT ${NODE_NAMES[m[1]] ?? m[1]} input`],

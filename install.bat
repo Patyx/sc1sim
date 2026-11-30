@@ -4,8 +4,11 @@ rem environment in .venv next to this file and installs the requirements
 rem into it, so it does not depend on which Python "pip" points at.
 cd /d "%~dp0"
 
+rem setup.bat may already have chosen the Python to use (PY)
+if defined PY goto :havepy
 where py >nul 2>nul
 if %errorlevel%==0 (set "PY=py -3") else (set "PY=python")
+:havepy
 
 echo Creating Python environment in .venv ...
 %PY% -m venv .venv

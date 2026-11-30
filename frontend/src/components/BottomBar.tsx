@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { setSettings, store, useVersion } from "../lib/store";
-import { DEG, fmtDur, fmtMet, fmtUtc } from "../lib/format";
+import { DEG, fmtDur, fmtUtc } from "../lib/format";
 import StripChart from "./StripChart";
 import { metOf, skipTo } from "../lib/skip";
 import OpsPanel from "./OpsPanel";
@@ -16,7 +16,7 @@ export default function BottomBar() {
       <div className="tabs">
         {(["passes", "log", "events", "chart", "ops"] as Tab[]).map((t) => (
           <button key={t} className={"tab" + (tab === t ? " on" : "")} onClick={() => setTab(t)}>
-            {t === "passes" ? `PASSES ${store.slow ? `(${store.slow.passes.length})` : ""}` : t === "log" ? "LOG" : t === "events" ? `EVENT LOG (${store.events.length})` : t === "chart" ? "STRIP CHART" : "OPS"}
+            {t === "passes" ? `PASSES ${store.slow ? `(${store.slow.passes.length})` : ""}` : t === "log" ? "SAT LOG" : t === "events" ? "SIM LOG" : t === "chart" ? "STRIP CHART" : "OPS"}
           </button>
         ))}
         <div className="spacer" />
@@ -28,7 +28,7 @@ export default function BottomBar() {
       </div>
       <div className="tab-body">
         {tab === "passes" && <Passes />}
-        {tab === "events" && <Events />}
+        {tab === "events" && <MissionLog sim />}
         {tab === "chart" && <StripChart />}
         {tab === "ops" && <OpsPanel />}
         {tab === "log" && <MissionLog />}
@@ -74,7 +74,7 @@ function Passes() {
       </tbody>
       {pick !== null && (
         <caption className="skip-pop">
-          AOS {fmtUtc(pick)} — <button className="btn accent" onClick={async () => { const m = metOf(pick) - 180; setPick(null); setErr(await skipTo(m, "3 min before AOS")); }}>
+          AOS {fmtUtc(pick)} — <button className="btn accent" onClick={async () => { const m = metOf(pick) - 180; setPick(null); setErr(await skipTo(m, "3 min before AOS", 1)); }}>
             ⏩ SKIP TO 3 MIN BEFORE AOS</button> <button className="chip" onClick={() => setPick(null)}>cancel</button>
         </caption>
       )}
@@ -86,30 +86,3 @@ function Passes() {
   );
 }
 
-const KINDS = ["all", "alarm", "mission", "control", "param", "eclipse", "pass", "eps", "thermal", "comms", "adcs", "ops", "warn"];
-
-function Events() {
-  const [kind, setKind] = useState("all");
-  const evs = store.events.filter((e) => kind === "all" || e.kind === kind).slice(-400).reverse();
-  return (
-    <div className="events">
-      <div className="ev-filter">
-        {KINDS.map((k) => (
-          <button key={k} className={"chip" + (k === kind ? " on" : "")} onClick={() => setKind(k)}>{k}</button>
-        ))}
-      </div>
-      <div className="ev-list">
-        {evs.map((e) => (
-          <div key={e.seq} className={"ev " + e.level}>
-            <span className="num dim">{fmtMet(e.met)}</span>
-            <span className="num dim">{fmtUtc(e.t)}</span>
-            <span className={"kind k-" + e.kind}>{e.kind}</span>
-            <span className="src">{e.source}</span>
-            <span className="msg">{e.msg}</span>
-          </div>
-        ))}
-        {evs.length === 0 && <div className="empty">No events.</div>}
-      </div>
-    </div>
-  );
-}

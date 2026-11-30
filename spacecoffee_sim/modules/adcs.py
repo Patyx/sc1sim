@@ -12,18 +12,26 @@ Each control period (``dt``, the module rate):
    uniformly so no axis exceeds ``adcs.mtq_dipole``.  B-dot commands m directly.
 4. Publish m, the on-window end (read by the attitude module), power.
 
-Attitude determination is NOT modelled: the pointing controllers use the
-true attitude rotated by a random knowledge error (``adcs.att_knowledge_err``,
-re-drawn every period) and the gyro (bias + noise) for rates.
+Attitude knowledge (``adcs.estimator``): ``truth_noise`` = the true attitude rotated by a
+random knowledge error (``adcs.att_knowledge_err``, re-drawn every period) and the raw gyro
+(bias + noise) for rates; ``estimator`` (phase 11 D) = a MEKF on attitude + gyro bias fed by
+the magnetometer and the sun sensors (physics/estimator.py); the controllers then use its
+attitude and the bias-corrected gyro.
 """
 from __future__ import annotations
 
 import math
 
-from ..core.module import SimModule
-from ..physics.attmath import (AXES, HOLD_MODES, MODES, M_DETUMBLE, M_MANUAL, M_OFF, Pointing, angle,
-                               cross, dcm_to_q, dot, mtxv, q_angle, q_axis_angle, q_to_dcm, qconj, qmul)
+import numpy as np
 
+from ..core.module import SimModule
+from ..physics.attmath import (AXES, AXIS_MODES, HOLD_MODES, MODES, M_CART, M_DETUMBLE, M_FIELD, M_LEVEL, M_MANUAL, M_OFF,
+                               M_AUTO, M_SUNSPIN, Pointing, angle, from_columns,
+                               cross, dcm_to_q, dot, mtxv, q_angle, q_axis_angle, q_to_dcm, qconj, qmul)
+from ..physics.estimator import (ST_GYRO, ST_INIT, ST_MAG, ST_SUN, ST_TRUTH, STATUS as EST_STATUS, Mekf,  # phase 11 D
+                                 attitude_error, css_sun_vector, unit)
+
+CSS_MAX = 12          # phase 12: most photodiodes adcs.css_axes may list (size of adcs.css)
 MANUAL = {"negative": -1.0, "off": 0.0, "positive": 1.0}
 
 
@@ -31,7 +39,7 @@ class AdcsModule(SimModule):
     name = "adcs"
     rate = 1.0
     order = 35
-    params_used = ("adcs.*", "att.model", "att.res_dipole", "sc.inertia_stowed", "sc.inertia_deployed", "sc.deployed")
+    params_used = ("adcs.*", "env.mag.degree", "gs.lat", "gs.lon", "gs.rf.roll", "att.model", "att.res_dipole", "sc.inertia_stowed", "sc.inertia_deployed", "sc.deployed")
 
     def declare(self, tm):
         E, G = "adcs", "adcs"
@@ -47,7 +55,7 @@ class AdcsModule(SimModule):
                              group=G, entity=E, truth_only=False)
         self.o_mag = tm.add("adcs.mag_b", unit="uT", size=3, desc="Magnetometer reading, body (measured)", group=G, entity=E, labels=L3, truth_only=False)
         self.o_gyro = tm.add("adcs.gyro_b", unit="deg/s", size=3, desc="Gyro reading, body (measured)", group=G, entity=E, labels=L3, truth_only=False)
-        self.o_css = tm.add("adcs.css", unit="%", size=3, desc="Coarse sun sensor photodiodes, fraction of full scale (measured)", group=G, entity=E, labels=["d1", "d2", "d3"], truth_only=False)
+        self.o_css = tm.add("adcs.css", unit="%", size=CSS_MAX, desc=f"Coarse sun sensor photodiodes in adcs.css_axes order, fraction of full scale (measured); entries past the configured diodes read 0 (up to {CSS_MAX})", group=G, entity=E, labels=[f"d{k + 1}" for k in range(CSS_MAX)], truth_only=False)
         self.o_sun = tm.add("adcs.sun_b", unit="-", size=3, desc="Sun vector estimate from CSS, body (measured; 0 when invalid)", group=G, entity=E, labels=L3, truth_only=False)
         self.o_sunok = tm.add("adcs.sun_valid", unit="-", desc="CSS sun vector valid", group=G, entity=E, kind="bool", truth_only=False)
         self.o_tau = tm.add("adcs.tau_cmd", unit="uN*m", size=3, desc="Torque requested by the controller, body", group=G, entity=E, labels=L3, truth_only=False)
@@ -63,7 +71,7 @@ class AdcsModule(SimModule):
         self.o_rerr = tm.add("adcs.rate_err", unit="deg/s", size=3, desc="Commanded minus actual body rate (manual rate: vs manual_rate_*; hold modes: vs the rotating target)", group=G, entity=E, labels=L3, truth_only=False)
         self.o_eax = tm.add("adcs.att_err_axis", unit="deg", size=3, desc="Hold modes: attitude error about each body axis (rotation vector; 0 in other modes)", group=G, entity=E, labels=L3, truth_only=False)
         self.o_tach = tm.add("adcs.tau_ach", unit="uN*m", size=3, desc="Torque the commanded dipole actually gives with the measured field (m x B, while the torquers are on), body", group=G, entity=E, labels=L3, truth_only=False)
-        self.o_stage = tm.add("adcs.stage", unit="-", desc="Hold modes: controller stage. classic: damp / slew X / slew pitch / hold. field_aware: damp, drive (correcting the part of the error the field allows), wait field (the needed rotation axis is inside the deadzone cone: coasting until the field turns), hold (inside the deadband)", group=G, entity=E, kind="enum", enum=["-", "damp", "slew X", "hold", "slew pitch", "drive", "wait field", "manoeuvre"], truth_only=False)
+        self.o_stage = tm.add("adcs.stage", unit="-", desc="Controller stage. classic: damp / hold (slew X / slew pitch: older stages). field_aware: damp, drive (correcting the part of the error the field allows), wait field (the needed rotation axis is inside the deadzone cone: coasting until the field turns), manoeuvre, hold (inside the deadband). soft: soft hold. recover: classic / field_aware handed the hold to the soft law after staying outside the capture cone for adcs.recover_time. field_point: point. cartwheel / sun_spin: spin-up (spin rate more than 20 % off), spin. spin escape (any mode): coasting with the torquers off until a spin along the field line has drifted off the field line (see adcs.spin_b_warn)", group=G, entity=E, kind="enum", enum=["-", "damp", "slew X", "hold", "slew pitch", "drive", "wait field", "manoeuvre", "soft hold", "recover", "point", "spin-up", "spin", "spin escape"], truth_only=False)
         # deadzone (phase 9): where the magnetic field leaves no torque
         self.o_efa = tm.add("adcs.err_field_angle", unit="deg", desc="Angle between the rotation the hold modes need (attitude error axis) and the magnetic field; below adcs.deadzone_cone that rotation cannot be produced now", group=G, entity=E, truth_only=False)
         self.o_cfr = tm.add("adcs.ctrl_frac", unit="%", desc="Share of the needed correction the field allows right now (100 = needed rotation axis across the field, 0 = along it)", group=G, entity=E, truth_only=False)
@@ -71,7 +79,19 @@ class AdcsModule(SimModule):
         self.o_indz = tm.add("adcs.in_deadzone", unit="-", desc="The needed rotation axis is inside the deadzone cone around the field", group=G, entity=E, kind="bool", truth_only=False)
         self.o_pe = tm.add("adcs.pitch_err", unit="deg", desc="Hold modes: camera Z+ angle from nadir minus its target (pitch error; a turn about the vertical does not change it)", group=G, entity=E)
         self.o_ze = tm.add("adcs.cam_axis_err", unit="deg", desc="Hold modes: angle between the camera axis Z+ and its target (pitch + out-of-plane)", group=G, entity=E)
+        # phase 25: auto mode
+        self.o_task = tm.add("adcs.auto_task", unit="-", desc="auto mode: current task. cruise = antenna level, camera tilted down with the horizon at the edge of the view, heading free; pass = antenna along the ground station Yagi's element (square to the line of sight), from auto_pass_lead before AOS to LOS; thrust = thrust axis +Z within auto_thrust_cone of prograde (auto_thrust on, sunlit, charge above auto_thrust_soc)", group=G, entity=E, kind="enum", enum=["-", "cruise", "pass", "thrust"], truth_only=False)
+        self.o_qt = tm.add("adcs.q_target", unit="-", size=4, desc="Attitude the controller is steering to (auto mode; 0 otherwise), body->ECI", group="internal", entity=E, labels=["w", "x", "y", "z"], truth_only=False)
+        self.o_spinb = tm.add("adcs.spin_along_b", unit="-", desc="Spinning about the magnetic field line (faster than adcs.spin_b_warn, little rotation across it, for adcs.spin_b_time): the torquers cannot stop this directly; it bleeds off only as the field turns", group=G, entity=E, kind="bool", truth_only=False)
         self.o_done = tm.add("adcs.detumbled", unit="-", desc="Detumble completed since the last detumble start", group=G, entity=E, kind="bool", truth_only=False)
+        # phase 11 D: attitude estimator
+        Ge = "estimator"
+        self.o_qest = tm.add("adcs.q_est", unit="-", size=4, desc="Attitude the controllers use (estimator: MEKF estimate; truth_noise: truth + knowledge noise), body->ECI", group=Ge, entity=E, labels=["w", "x", "y", "z"], truth_only=False)
+        self.o_eerr = tm.add("adcs.est_err", unit="deg", desc="Attitude knowledge error: angle between the attitude the controllers use and the truth", group=Ge, entity=E)
+        self.o_esig = tm.add("adcs.est_sigma", unit="deg", desc="Estimator's own 1-sigma attitude uncertainty (largest axis)", group=Ge, entity=E, truth_only=False)
+        self.o_best = tm.add("adcs.bias_est", unit="deg/s", size=3, desc="Estimated gyro bias, body", group=Ge, entity=E, labels=L3, truth_only=False)
+        self.o_berr = tm.add("adcs.bias_err", unit="deg/s", desc="Gyro bias estimation error |estimated - true|", group=Ge, entity=E)
+        self.o_est = tm.add("adcs.est_status", unit="-", desc="Estimator status: sun-aided (field + Sun), mag+gyro, gyro-only (propagating, no field reading), init (no fix yet), truth_noise", group=Ge, entity=E, kind="enum", enum=EST_STATUS, truth_only=False)
 
     def configure(self):
         p = self.p
@@ -101,6 +121,15 @@ class AdcsModule(SimModule):
         self.sig_css = p("adcs.css_noise")
         self.css_min = p("adcs.css_min")
         self.sig_att = p("adcs.att_knowledge_err")
+        # phase 11 D: estimator settings; switching it on (re)starts the filter
+        est_on = p("adcs.estimator") == "estimator"
+        if est_on != getattr(self, "est_on", None):
+            self.mekf = None
+        self.est_on = est_on
+        self.est_triad = bool(p("adcs.est_triad_init"))   # phase 12: the magnetometer is always used
+        self.est_init = p("adcs.est_init_err")
+        self.est_sig_m, self.est_sig_s = p("adcs.est_mag_sigma"), p("adcs.est_sun_sigma")
+        self.est_walk, self.est_lit = p("adcs.est_bias_walk"), p("adcs.est_css_lit")
         self.ideal = p("att.model") == "ideal"
         self.pt = Pointing.from_params(p)
         f = p("adcs.res_dipole_comp")
@@ -121,12 +150,53 @@ class AdcsModule(SimModule):
         self.hold_gain = p("adcs.hold_gain")
         self.fa_ratio = p("adcs.fa_plan_ratio")
         self.fa_wdb = p("adcs.fa_rate_deadband")
+        # phase 25: soft hold (low-gain projection PD + integral), recovery, axis modes
+        ws = 2.0 * math.pi / p("adcs.soft_period")
+        self.kp_s = Im * ws * ws
+        self.kd_s = 2.0 * p("adcs.soft_zeta") * Im * ws
+        ti = p("adcs.soft_ti")
+        self.ki_s = self.kp_s / ti if ti > 0 else 0.0
+        self.i_max = p("adcs.soft_i_max")
+        self.recover_time = p("adcs.recover_time")
+        self.band = p("adcs.level_heading_band")
+        self.spin_warn, self.spin_time = p("adcs.spin_b_warn"), p("adcs.spin_b_time")
+        self.soft_ff = bool(p("adcs.soft_ff")) if "adcs.soft_ff" in self.ctx.params else False
+        self.ax_gain, self.ax_tau = p("adcs.ax_gain"), p("adcs.ax_tau")
+        self.lq = dict(h=p("adcs.lqr_step"), horizon=p("adcs.lqr_horizon"), replan=p("adcs.lqr_replan"),
+                       att=p("adcs.lqr_att"), rate=p("adcs.lqr_rate"), dip=p("adcs.lqr_dipole"), ti=p("adcs.lqr_ti"),
+                       obs_tau=p("adcs.lqr_obs_tau"))
+        self.lqr_plan = None             # re-planned with the new weights
+        self.au = dict(thrust=bool(p("adcs.auto_thrust")), lead=p("adcs.auto_pass_lead"), half=p("adcs.auto_view_half"),
+                       upside=bool(p("adcs.auto_upside_ok")), c_cruise=p("adcs.auto_cruise_cone"), c_pass=p("adcs.auto_pass_cone"),
+                       c_thrust=p("adcs.auto_thrust_cone"), soc=p("adcs.auto_thrust_soc"), keep=p("adcs.auto_sun_keepout"),
+                       dwell=p("adcs.auto_sun_dwell"), pass_cam=p("adcs.auto_pass_camera"),
+                       pre=p("adcs.auto_pre_align"), gain=p("adcs.auto_gain"), gain_pass=p("adcs.auto_pass_gain"))
+        from ..physics.ground import enu_matrix
+        self.gs_enu = enu_matrix(p("gs.lat"), p("gs.lon"))
+        self.gs_roll = p("gs.rf.roll")
+        self.mag_deg = int(p("env.mag.degree")) if "env.mag.degree" in self.ctx.params else 8
         self.I = tuple(I)
-        axes = [s.strip().upper() for s in str(p("adcs.css_axes")).split(",")]
-        if len(axes) == 3 and all(a in AXES for a in axes):
+        # phase 13: module rate = estimator rate; the control period stays the configured rate
+        if not hasattr(self, "ctrl_period"):
+            self.ctrl_period = self.rate
+        self.rate = min(self.ctrl_period, 1.0 / max(p("adcs.est_rate"), 1e-3))
+        # phase 12: any number (1..CSS_MAX) of photodiodes on any signed body axes
+        axes = [s.strip().upper() for s in str(p("adcs.css_axes")).split(",") if s.strip()]
+        if 1 <= len(axes) <= CSS_MAX and all(a in AXES for a in axes):
             self.css_n = [AXES[a] for a in axes]
-        elif not hasattr(self, "css_n"):
-            self.css_n = [AXES["+X"], AXES["+Y"], AXES["+Z"]]
+        else:
+            if hasattr(self, "css_n"):
+                self.ctx.events.log("adcs", f"adcs.css_axes {p('adcs.css_axes')!r} not understood "
+                                    f"(1-{CSS_MAX} of +X,-X,+Y,-Y,+Z,-Z); keeping the previous diodes",
+                                    source=self.name, level="warn")
+            else:
+                self.css_n = [AXES["+X"], AXES["+Y"], AXES["+Z"]]
+        # phase 12: magnetometer errors (hard-iron bias, scale factor, misalignment, resolution)
+        self.mag_bias_fix = tuple(p("adcs.mag_bias"))
+        self.mag_scale = tuple(1.0 + x for x in p("adcs.mag_scale"))
+        self.mag_mis = p("adcs.mag_misalign")
+        self.mag_res = p("adcs.mag_res")
+        self.sig_mag_rb = p("adcs.mag_bias_rand")
         cmd = MODES.index(p("adcs.mode"))
         if getattr(self, "mode_cmd", None) is not None and cmd != self.mode_cmd and hasattr(self, "mode"):
             self._set_mode(cmd, "commanded")
@@ -140,8 +210,22 @@ class AdcsModule(SimModule):
         self.i_r, self.i_v, self.i_ts = g("orbit.r_eci"), g("orbit.v_eci"), g("orbit.t_state")
         self.i_sun = g("env.sun_eci")
         self.i_beci = g("env.b_eci")
+        self.i_gaz, self.i_gel, self.i_gvis, self.i_naos = _opt(tm, "gs.az"), _opt(tm, "gs.el"), _opt(tm, "gs.in_view"), _opt(tm, "gs.next_aos_in")
+        self.i_soc = _opt(tm, "eps.soc")
+        # phase 11 C: fault channels (None when the faults module is not loaded)
+        self.i_fmtq, self.i_fmag, self.i_fmagb = _opt(tm, "faults.mtq"), _opt(tm, "faults.mag"), _opt(tm, "faults.mag_bias")
+        self.i_fgyro, self.i_fgyrob, self.i_fcss = _opt(tm, "faults.gyro"), _opt(tm, "faults.gyro_bias"), _opt(tm, "faults.css_dead")
         b = self.rng.normal(size=3) * self.sig_bias
         self.bias = (float(b[0]), float(b[1]), float(b[2]))
+        # phase 12: magnetometer random bias and misalignment axis (own stream: the sensor noise is unchanged)
+        r2 = np.random.default_rng([self.ctx.seed, 0x6D61])
+        mb = r2.normal(size=3)
+        self.mag_rb_unit = (float(mb[0]), float(mb[1]), float(mb[2]))
+        ma = r2.normal(size=3)
+        self.mag_mis_axis = _unit((float(ma[0]), float(ma[1]), float(ma[2])))
+        self.mekf = None                 # phase 11 D
+        self.acc = 0.0                   # phase 13: control steps on whole control periods, as before
+        self.est_status = ST_TRUTH
         self.mode = self.mode_cmd
         self._enter(self.mode)
         v = tm.v
@@ -151,6 +235,18 @@ class AdcsModule(SimModule):
     def _enter(self, mode):
         self.mode = mode
         self.t_mode = self.ctx.clock.t
+        self.z_int = (0.0, 0.0, 0.0)     # phase 25: soft hold integral (rad s)
+        self.q_sgn = 1.0                 # phase 25: latched quaternion sign (no flipping near 180 deg)
+        self.t_out = 0.0                 # phase 25: time outside the capture cone (recovery)
+        self.recovering = False
+        self.fp_sign = None              # phase 25: field_point sense, latched
+        self.auto_task = 0               # phase 25: auto mode state
+        self.sun_t = 0.0
+        self.sun_off = 0.0
+        self.p_prev = None
+        self.up_branch = False
+        self.hd_sign = 1.0
+        self.thrust_sun_block = False
         self.b_prev = None
         self.t_low = None
         self.done = False
@@ -176,16 +272,26 @@ class AdcsModule(SimModule):
 
     # ------------------------------------------------------------------
     def step(self, t, dt):
-        v = self.ctx.tm.v
-        g = v.item
-        rng = self.rng
-        t1 = t + dt
-        mode = self.mode
-        # ---- sensors (truth sampled now, torquers off) ----
+        """Phase 13: the module steps at the estimator rate (adcs.est_rate); the controller and
+        everything else run once per control period (the configured adcs module rate, 1 s).
+        In between, only the sensors are sampled and the estimator updated (estimator mode)."""
+        self.acc += dt
+        if self.acc + 1e-9 < self.ctrl_period:
+            if self.est_on and self.mode != M_OFF:
+                v = self.ctx.tm.v
+                mag, gyro, css, frac = self._sense(v.item)
+                self._run_estimator(dt, mag, gyro, css, frac, mag_ok=t + dt >= v[self.o_on] - 1e-9)
+                self._publish_estimate(v, tuple(v[self.i_q:self.i_q + 4]))
+            return
+        acc, self.acc = self.acc, 0.0
+        self._control_step(t + dt - acc, acc, dt)
+
+    def _sense(self, g):
+        """Sensor readings from the truth now: magnetometer, gyro, photodiodes, sun fraction."""
         ib, iw = self.i_bb, self.i_w
-        n = rng.normal(size=9)
+        n = self.rng.normal(size=9)
         sm, sg = self.sig_mag, self.sig_gyro
-        mag = (g(ib) + sm * n[0], g(ib + 1) + sm * n[1], g(ib + 2) + sm * n[2])
+        mag = self._mag_errors((g(ib), g(ib + 1), g(ib + 2)), (sm * n[0], sm * n[1], sm * n[2]))
         wt = (g(iw), g(iw + 1), g(iw + 2))
         bi = self.bias
         gyro = (wt[0] + bi[0] + sg * n[3], wt[1] + bi[1] + sg * n[4], wt[2] + bi[2] + sg * n[5])
@@ -193,9 +299,21 @@ class AdcsModule(SimModule):
         s = self.i_sunb
         sb = (g(s), g(s + 1), g(s + 2))
         css = [max(0.0, frac * dot(nn, sb) + self.sig_css * n[6 + k]) for k, nn in enumerate(self.css_n)]
-        ex = sum(css[k] * self.css_n[k][0] for k in range(3))
-        ey = sum(css[k] * self.css_n[k][1] for k in range(3))
-        ez = sum(css[k] * self.css_n[k][2] for k in range(3))
+        if self.i_fmag is not None:      # phase 11 C: sensor faults (dropout = reads zero, bias jump)
+            mag, gyro, css = self._sensor_faults(g, mag, gyro, css)
+        return mag, gyro, css, frac
+
+    def _control_step(self, t, dt, dt_est):
+        v = self.ctx.tm.v
+        g = v.item
+        t1 = t + dt
+        mode = self.mode
+        # ---- sensors (truth sampled now, torquers off) ----
+        mag, gyro, css, frac = self._sense(g)
+        nd = len(css)
+        ex = sum(css[k] * self.css_n[k][0] for k in range(nd))
+        ey = sum(css[k] * self.css_n[k][1] for k in range(nd))
+        ez = sum(css[k] * self.css_n[k][2] for k in range(nd))
         en = math.sqrt(ex * ex + ey * ey + ez * ez)
         sun_ok = frac > 0.5 and sum(css) >= self.css_min and en > 0
         rate_meas = math.sqrt(gyro[0] ** 2 + gyro[1] ** 2 + gyro[2] ** 2)
@@ -208,8 +326,16 @@ class AdcsModule(SimModule):
         rerr = (0.0, 0.0, 0.0)          # commanded minus actual body rate
         eax = (0.0, 0.0, 0.0)           # attitude error about each body axis
         q_true = (g(self.i_q), g(self.i_q + 1), g(self.i_q + 2), g(self.i_q + 3))
+        gyro_raw = gyro
+        self._q_used = None
+        if self.est_on and mode != M_OFF:   # phase 11 D: MEKF; the controllers use its attitude and corrected rates
+            gyro = self._run_estimator(dt_est, mag, gyro, css, frac)
+            rate_meas = math.sqrt(gyro[0] ** 2 + gyro[1] ** 2 + gyro[2] ** 2)
+        elif self.est_on:
+            self.mekf, self.est_status = None, ST_INIT     # ADCS unpowered: the filter restarts when on again
         b2 = dot(mag, mag)
         ok = not self.ideal and b2 > 1e-18
+        escape = self._spin_guard(gyro, mag, b2, dt, mode)       # phase 25
         if mode == M_DETUMBLE:
             if ok and self.controller == "field_aware":
                 bd = self._bdot_inertial(q_to_dcm(self._estimate(q_true)))
@@ -257,7 +383,62 @@ class AdcsModule(SimModule):
             if vn > 1e-12:
                 k = 0.5 * sgn * ang_est / vn
                 eax = (k * qe[1], k * qe[2], k * qe[3])
-            if self.controller == "field_aware":
+            # phase 25: large-angle recovery. classic / field_aware hand the hold to the soft law
+            # once the error has stayed outside the capture cone for recover_time, until it is
+            # back inside half the cone.
+            if self.controller in ("classic", "field_aware") and self.recover_time > 0:
+                self.t_out = self.t_out + dt if ang_est > self.cone else 0.0
+                if self.t_out > self.recover_time and not self.recovering:
+                    self.recovering = True
+                    self.z_int = (0.0, 0.0, 0.0)
+                    self.ctx.events.log("adcs", f"Hold lost for {self.t_out / 60:.0f} min: soft recovery "
+                                        f"(error {math.degrees(ang_est):.0f} deg)", source=self.name)
+                elif self.recovering and ang_est < 0.5 * self.cone:
+                    self.recovering = False
+                    self.ctx.events.log("adcs", "Recovered: back inside half the capture cone", source=self.name)
+            if mode == M_LEVEL and self.band > 0 and self.controller == "classic":
+                # phase 25: heading band. The target turns about the local vertical to follow the
+                # satellite, up to +-level_heading_band from along-track: antenna level and camera
+                # pitch are held, the heading floats (the rotation the field takes away over the poles)
+                upv = _unit(r)
+                Ct = (tgt[2], tgt[5], tgt[8])
+                Cb = (R_est[2], R_est[5], R_est[8])
+                th_ = (tuple(Ct[k] - dot(Ct, upv) * upv[k] for k in range(3)), tuple(Cb[k] - dot(Cb, upv) * upv[k] for k in range(3)))
+                if dot(th_[0], th_[0]) < 1e-6 or dot(th_[1], th_[1]) < 1e-6:     # camera vertical: use X
+                    Xt_, Xb_ = (tgt[0], tgt[3], tgt[6]), (R_est[0], R_est[3], R_est[6])
+                    th_ = (cross(upv, Xt_), cross(upv, Xb_))
+                psi = _rot_angle(upv, th_[0], th_[1])
+                psi = max(-self.band, min(self.band, psi))
+                cols = [_rot_vec(upv, psi, (tgt[j], tgt[3 + j], tgt[6 + j])) for j in range(3)]
+                tgt = from_columns(cols[0], cols[1], cols[2])
+                q_t = dcm_to_q(tgt)
+                m, tau, rr_, es, ang_b = self._track(R_est, q_est, q_t, self.pt.target_rate_eci(mode, r, vel), self.cone,
+                                                     self.ax_gain, gyro, mag, b2, ok)
+                eax, rerr = es, rr_
+                self.stage = 3 if ang_b <= self.cone else 2
+            elif self.controller == "predictive":         # experimental: falls back to the soft law beyond 45 deg
+                if ang_est > math.radians(45.0) and not self.recovering:
+                    self.recovering = True
+                    self.lqr_plan = None
+                    self.ctx.events.log("adcs", f"Predictive hold: error {math.degrees(ang_est):.0f} deg, soft recovery", source=self.name)
+                elif self.recovering and ang_est < 0.5 * self.cone:
+                    self.recovering = False
+            if self.controller == "predictive" and not self.recovering:
+                gc = gyro if self.est_on else (gyro[0] - self.bias[0], gyro[1] - self.bias[1], gyro[2] - self.bias[2])
+                ws_ = (gc[0] - w_t[0], gc[1] - w_t[1], gc[2] - w_t[2])
+                es = self._latched_error(qe)
+                m, tau = self._predictive(mode, t1, r, vel, es, ws_, mag, b2, ok, dt, ang_est, R_est)
+                eax = es
+                rerr = (-ws_[0], -ws_[1], -ws_[2])
+            elif self.controller == "soft" or self.recovering:
+                gc = gyro if self.est_on else (gyro[0] - self.bias[0], gyro[1] - self.bias[1], gyro[2] - self.bias[2])
+                ws_ = (gc[0] - w_t[0], gc[1] - w_t[1], gc[2] - w_t[2])
+                es = self._latched_error(qe)
+                m, tau = self._soft(es, ws_, mag, b2, ok, dt, ang_est, self._bdot_inertial(R_est))
+                eax = es
+                rerr = (-ws_[0], -ws_[1], -ws_[2])
+                self.stage = 9 if self.recovering else 8
+            elif self.controller == "field_aware":
                 m, tau = self._field_aware(eax, werr, mag, b2, ok, self._bdot_inertial(R_est), R_est, tgt)
             else:
                 # classic hold (phase 10): SAS-style short-term tracking. Commanded rate =
@@ -294,8 +475,16 @@ class AdcsModule(SimModule):
             zt = (tgt[2], tgt[5], tgt[8])
             perr = angle((R[2], R[5], R[8]), zt)
             aerr = q_angle(qmul(qconj(q_t), q_true))
+        elif mode == M_AUTO:              # phase 25
+            m, tau, rerr, perr, aerr, eax = self._auto(t1, q_true, gyro, mag, b2, ok, dt)
+        elif mode in AXIS_MODES:          # phase 25: field_point, cartwheel, sun_spin
+            m, tau, rerr, perr = self._axis_mode(mode, t1, q_true, gyro, mag, b2, ok)
+            aerr = perr
+        if escape:                       # phase 25: coasting out of a spin along the field line
+            m, tau = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+            self.stage = 13
         # residual-dipole compensation (in-orbit calibration), whenever the controller runs
-        if mode in HOLD_MODES or mode == M_DETUMBLE:
+        if mode in HOLD_MODES or mode in AXIS_MODES or mode == M_AUTO or mode == M_DETUMBLE:
             if not self.ideal:
                 f = self.m_ff
                 m = (m[0] + f[0], m[1] + f[1], m[2] + f[2])
@@ -305,6 +494,14 @@ class AdcsModule(SimModule):
             k = self.m_max / mm
             m = (m[0] * k, m[1] * k, m[2] * k)
             mm = self.m_max
+        if self.i_fmtq is not None and mode != M_OFF:   # phase 11 C: torquer faults (after saturation: what the coils do)
+            m = self._mtq_faults(g, m)
+        mc = m
+        if (mode in HOLD_MODES or mode in AXIS_MODES or mode == M_AUTO or mode == M_DETUMBLE) and not self.ideal:
+            f = self.m_ff                                    # controller part only: the observers estimate the
+            mc = (m[0] - f[0], m[1] - f[1], m[2] - f[2])     # disturbance left after the dipole compensation
+        cm_ = cross(mc, mag)                                 # phase 25: torque given this step (observers)
+        self._tau_applied = (cm_[0] * self.on_frac, cm_[1] * self.on_frac, cm_[2] * self.on_frac)
         duty = (abs(m[0]) + abs(m[1]) + abs(m[2])) / self.m_max if self.m_max > 0 else 0.0
         # ---- publish ----
         o = self.o_m
@@ -314,9 +511,11 @@ class AdcsModule(SimModule):
         o = self.o_mag
         v[o], v[o + 1], v[o + 2] = mag
         o = self.o_gyro
-        v[o], v[o + 1], v[o + 2] = gyro
+        v[o], v[o + 1], v[o + 2] = gyro_raw
+        self._publish_estimate(v, q_true)   # phase 11 D
         o = self.o_css
-        v[o], v[o + 1], v[o + 2] = css
+        v[o:o + CSS_MAX] = 0.0
+        v[o:o + len(css)] = css
         o = self.o_sun
         if sun_ok:
             v[o], v[o + 1], v[o + 2] = ex / en, ey / en, ez / en
@@ -352,6 +551,7 @@ class AdcsModule(SimModule):
         v[self.o_efa] = efa
         v[self.o_cfr] = cfr
         v[self.o_wpar] = wpar
+        v[self.o_spinb] = 1.0 if getattr(self, "spin_on", False) else 0.0
         v[self.o_indz] = 1.0 if (mode in HOLD_MODES and efa < self.dz_cone and dot(eax, eax) > self.fa_db ** 2) else 0.0
         v[self.o_ze] = perr
         v[self.o_aerr] = aerr
@@ -359,6 +559,660 @@ class AdcsModule(SimModule):
         v[self.o_done] = 1.0 if self.done else 0.0
         self._geometry(v, q_true, t1)
         v[self.o_mode] = self.mode
+        if mode != M_AUTO:
+            v[self.o_task] = 0.0
+            v[self.o_qt:self.o_qt + 4] = 0.0
+
+    def _run_estimator(self, dt, mag, gyro, css, frac, mag_ok=True):
+        """Phase 11 D: one MEKF step (propagate on the gyro, correct with field + Sun). Returns
+        the bias-corrected body rate."""
+        g = self.ctx.tm.v.item
+        f = self.mekf
+        if f is None:                    # (re)start: wrong initial guess of est_init_err, random axis
+            e = self.rng.normal(size=3)
+            en = math.sqrt(float((e * e).sum()))
+            qt = (g(self.i_q), g(self.i_q + 1), g(self.i_q + 2), g(self.i_q + 3))
+            q0 = qmul(qt, q_axis_angle((e[0] / en, e[1] / en, e[2] / en), self.est_init)) if self.est_init > 0 else qt
+            f = self.mekf = Mekf(q0, (0.0, 0.0, 0.0), max(self.est_init, self.est_sig_m), max(self.sig_bias, 1e-9))
+            self.est_fixed = False
+        else:
+            gp = self._gyro_prev
+            f.propagate(((gyro[0] + gp[0]) * 0.5, (gyro[1] + gp[1]) * 0.5, (gyro[2] + gp[2]) * 0.5),
+                        dt, self.sig_gyro, self.est_walk)
+        self._gyro_prev = gyro
+        # phase 12: always the magnetometer (when it reads anything); the sun sensors on top
+        # when sunlit, each photodiode a scalar update (a single lit diode counts; a dark
+        # diode the filter expects lit corrects too)
+        i = self.i_beci
+        m_b = unit(mag) if mag_ok and dot(mag, mag) > 1e-18 else None   # phase 13: only in torquer-off windows
+        r_m = unit((g(i), g(i + 1), g(i + 2)))
+        i = self.i_sun
+        r_s = (g(i), g(i + 1), g(i + 2))
+        sunlit = frac > 0.99 and any(c > self.est_lit for c in css)
+        if self.est_triad and not self.est_fixed:
+            s_b = css_sun_vector(css, self.css_n, self.est_lit) if sunlit else None
+            if m_b is not None and r_m is not None and s_b is not None:
+                f.reset_triad(m_b, s_b, r_m, r_s, self.est_sig_s)
+                self.est_fixed, self.est_status = True, ST_SUN
+                b = f.b
+                return (gyro[0] - b[0], gyro[1] - b[1], gyro[2] - b[2])
+        used_mag = m_b is not None and r_m is not None
+        if used_mag:
+            f.update(m_b, r_m, self.est_sig_m)
+        used_sun = False
+        if sunlit:
+            sig = math.sqrt(math.sin(self.est_sig_s) ** 2 + self.sig_css ** 2)
+            for k, nn in enumerate(self.css_n):
+                c = css[k]
+                if c > self.est_lit:
+                    f.update_scalar(nn, r_s, c, sig)
+                    used_sun = True
+                else:
+                    R = q_to_dcm(f.q)
+                    pred = (nn[0] * (R[0] * r_s[0] + R[3] * r_s[1] + R[6] * r_s[2])
+                            + nn[1] * (R[1] * r_s[0] + R[4] * r_s[1] + R[7] * r_s[2])
+                            + nn[2] * (R[2] * r_s[0] + R[5] * r_s[1] + R[8] * r_s[2]))
+                    if pred > self.est_lit:          # dark, but the estimate says lit: pull it to the edge
+                        f.update_scalar(nn, r_s, max(c, 0.0), sig)
+                        used_sun = True
+        if self.est_triad and not self.est_fixed:
+            self.est_status = ST_INIT                # waiting for the TRIAD start (needs a full sun vector)
+        elif used_sun:
+            self.est_fixed = True
+            self.est_status = ST_SUN
+        elif used_mag:
+            self.est_status = ST_MAG if self.est_fixed else ST_INIT
+        else:
+            self.est_status = ST_GYRO if self.est_fixed else ST_INIT
+        b = f.b
+        return (gyro[0] - b[0], gyro[1] - b[1], gyro[2] - b[2])
+
+    def _publish_estimate(self, v, q_true):
+        """Phase 11 D: estimate channels (truth_noise: the noisy attitude used this step, if any)."""
+        if self.est_on and self.mekf is not None:
+            q, sig, b, st = self.mekf.q, self.mekf.sigma_att(), tuple(self.mekf.b), self.est_status
+        else:
+            q = self._q_used if self._q_used is not None else q_true
+            sig, b, st = self.sig_att, (0.0, 0.0, 0.0), (self.est_status if self.est_on else ST_TRUTH)
+        o = self.o_qest
+        v[o:o + 4] = q
+        v[self.o_eerr] = attitude_error(q, q_true)
+        v[self.o_esig] = sig
+        o = self.o_best
+        v[o:o + 3] = b
+        bt = self.bias
+        v[self.o_berr] = math.sqrt((b[0] - bt[0]) ** 2 + (b[1] - bt[1]) ** 2 + (b[2] - bt[2]) ** 2)
+        v[self.o_est] = st
+
+    def _mag_errors(self, b, noise):
+        """Phase 12: magnetometer reading from the true body field: misalignment (rotation
+        by mag_misalign about a fixed random axis), per-axis scale factor, hard-iron bias
+        (fixed + random), white noise, then quantisation to mag_res."""
+        if self.mag_mis > 0.0:
+            b = _rot_vec(self.mag_mis_axis, self.mag_mis, b)
+        sc, bf, rb, sr = self.mag_scale, self.mag_bias_fix, self.mag_rb_unit, self.sig_mag_rb
+        out = [b[k] * sc[k] + bf[k] + rb[k] * sr + noise[k] for k in range(3)]
+        if self.mag_res > 0.0:
+            q = self.mag_res
+            out = [round(x / q) * q for x in out]
+        return (out[0], out[1], out[2])
+
+    def _sensor_faults(self, g, mag, gyro, css):
+        """Phase 11 C: magnetometer / gyro dropout (reads zero) or bias jump; dead sun sensors."""
+        fm, fg = int(g(self.i_fmag)), int(g(self.i_fgyro))
+        if fm == 1:
+            mag = (0.0, 0.0, 0.0)
+        elif fm == 2:
+            o = self.i_fmagb
+            mag = (mag[0] + g(o), mag[1] + g(o + 1), mag[2] + g(o + 2))
+        if fg == 1:
+            gyro = (0.0, 0.0, 0.0)
+        elif fg == 2:
+            o = self.i_fgyrob
+            gyro = (gyro[0] + g(o), gyro[1] + g(o + 1), gyro[2] + g(o + 2))
+        if g(self.i_fcss) > 0.5:
+            css = [0.0] * len(css)
+        return mag, gyro, css
+
+    def _mtq_faults(self, g, m):
+        """Phase 11 C: per axis 1 stuck at zero, 2 stuck on (full positive dipole), 3 reversed."""
+        out = list(m)
+        for i in range(3):
+            c = int(g(self.i_fmtq + i))
+            if c == 1:
+                out[i] = 0.0
+            elif c == 2:
+                out[i] = self.m_max
+            elif c == 3:
+                out[i] = -m[i]
+        return (out[0], out[1], out[2])
+
+    # ---------------------------------------------------------------- phase 25
+    def _latched_error(self, qe):
+        """Attitude error rotation vector (body) with a latched quaternion sign: the error axis
+        keeps its sense through 180 deg instead of flipping every step (no chatter there)."""
+        if qe[0] * self.q_sgn < -0.1:
+            self.q_sgn = -self.q_sgn
+        sg = self.q_sgn
+        vn = math.sqrt(qe[1] * qe[1] + qe[2] * qe[2] + qe[3] * qe[3])
+        if vn < 1e-12:
+            return (0.0, 0.0, 0.0)
+        th = 2.0 * math.atan2(vn, sg * qe[0])          # 0 .. 2 pi along the latched sense
+        k = sg * th / vn
+        return (k * qe[1], k * qe[2], k * qe[3])
+
+    def _soft(self, e, werr, mag, b2, ok, dt, ang, bd=(0.0, 0.0, 0.0)):
+        """Soft hold: low-gain projection PD (period soft_period, damping soft_zeta, both well
+        below the orbit rate so it works on the field averaged over the orbit) plus an integral
+        of the attitude error (time soft_ti, torque capped at soft_i_max per axis) that learns
+        the constant body-frame torques (aero, residual dipole). The integral only runs inside
+        the capture cone. Rates must be bias-free (MEKF, or truth_noise's known bias)."""
+        if ang < self.cone and self.ki_s > 0:
+            z = self.z_int
+            zl = self.i_max / self.ki_s
+            self.z_int = tuple(max(-zl, min(zl, z[k] + e[k] * dt)) for k in range(3))
+        z = self.z_int
+        # bleed (as in the classic hold, fa_bleed): spin along the field is traded for a small
+        # cross-field rotation on the side where the turning field carries it away
+        wb = (0.0, 0.0, 0.0)
+        if b2 > 1e-18 and self.fa_bleed > 0:
+            bn = math.sqrt(b2)
+            bh = (mag[0] / bn, mag[1] / bn, mag[2] / bn)
+            bdp = tuple(bd[k] - dot(bd, bh) * bh[k] for k in range(3))
+            bdn = math.sqrt(dot(bdp, bdp))
+            if bdn > 1e-9:
+                kb = -self.fa_bleed * dot(werr, bh) / bdn
+                wb = (kb * bdp[0], kb * bdp[1], kb * bdp[2])
+        tau = tuple(-self.kp_s * e[k] - self.kd_s * (werr[k] - wb[k]) - self.ki_s * z[k] for k in range(3))
+        if self.soft_ff:                                    # cancel the estimated constant body torque
+            d = self._dist_observer(werr, dt)
+            tau = (tau[0] - d[0], tau[1] - d[1], tau[2] - d[2])
+        if not ok:
+            return (0.0, 0.0, 0.0), tau
+        cm = cross(mag, tau)
+        m = (cm[0] / b2, cm[1] / b2, cm[2] / b2)
+        mx = max(abs(m[0]), abs(m[1]), abs(m[2]))
+        if mx > self.m_max > 0.0:
+            m = tuple(x * self.m_max / mx for x in m)
+        return m, tau
+
+    def _predictive(self, mode, t, r, vel, e, werr, mag, b2, ok, dt, ang, R_est):
+        """Predictive hold (time-varying LQR on the predicted field): every lqr_replan the orbit
+        is propagated lqr_horizon ahead (two-body), the onboard field model evaluated along it
+        and rotated into the target frame, and a finite-horizon discrete LQR solved backwards
+        over that field history (state: attitude error, rate error, integral of the attitude
+        error; input: the dipole). The gain at each moment therefore already knows which axes
+        the field will make controllable later: it 'points in advance'. Weights (Bryson):
+        lqr_att, lqr_rate, lqr_dipole; lqr_ti = integral time (0 = no integral)."""
+        P = self.lqr_plan
+        if P is None or t - P["t0"] >= self.lq["replan"] or P["mode"] != mode or \
+                int((t - P["t0"]) / P["h"]) >= len(P["K"]) - 1:
+            P = self.lqr_plan = self._lqr_plan(mode, t, r, vel)
+        k = min(len(P["K"]) - 1, max(0, int((t - P["t0"]) / P["h"])))
+        if ang < self.cone and self.lq["ti"] > 0:
+            z = self.z_int
+            self.z_int = tuple(z[j] + e[j] * dt for j in range(3))
+        else:
+            self.z_int = (0.0, 0.0, 0.0)
+        d = self._dist_observer(werr, dt) if self.lq["obs_tau"] > 0 else (0.0, 0.0, 0.0)
+        x = np.array([*e, *werr, *self.z_int, *d])
+        m = -(P["K"][k] @ x)
+        m = (float(m[0]), float(m[1]), float(m[2]))
+        mx = max(abs(m[0]), abs(m[1]), abs(m[2]))
+        if mx > self.m_max > 0.0:
+            m = tuple(v * self.m_max / mx for v in m)
+        tau = cross(m, mag)
+        self.stage = 8
+        if not ok:
+            return (0.0, 0.0, 0.0), tau
+        return m, tau
+
+    def _dist_observer(self, w, dt):
+        """Constant body-torque estimate (aero, uncompensated residual dipole): a small observer on
+        the body rate. Predicts the rate from the torque the torquers gave last step plus the
+        estimate, and corrects both with the gyro (gains from lqr_obs_tau)."""
+        I = self.I
+        st = getattr(self, "_obs", None)
+        tau_prev = getattr(self, "_tau_applied", (0.0, 0.0, 0.0))
+        if st is None or dt <= 0:
+            self._obs = {"w": tuple(w), "d": (0.0, 0.0, 0.0)}
+            return (0.0, 0.0, 0.0)
+        wp, d = st["w"], st["d"]
+        Ii = getattr(self, "_Iinv", None)
+        if Ii is None:
+            Ii = self._Iinv = tuple(np.linalg.inv(np.array(I).reshape(3, 3)).ravel())
+        tt = (tau_prev[0] + d[0], tau_prev[1] + d[1], tau_prev[2] + d[2])
+        acc = (Ii[0] * tt[0] + Ii[1] * tt[1] + Ii[2] * tt[2], Ii[3] * tt[0] + Ii[4] * tt[1] + Ii[5] * tt[2],
+               Ii[6] * tt[0] + Ii[7] * tt[1] + Ii[8] * tt[2])
+        wpred = tuple(wp[k] + acc[k] * dt for k in range(3))
+        inn = tuple(w[k] - wpred[k] for k in range(3))
+        T = self.lq["obs_tau"]                      # observer time constant
+        a1 = min(1.0, 2.0 * dt / T)
+        a2 = dt / (T * T)
+        wn = tuple(wpred[k] + a1 * inn[k] for k in range(3))
+        Im = (I[0] + I[4] + I[8]) / 3.0
+        dn = tuple(d[k] + Im * a2 / dt * inn[k] * dt for k in range(3))
+        self._obs = {"w": wn, "d": dn}
+        return dn
+
+    def _lqr_plan(self, mode, t0, r0, v0):
+        from ..physics import astro
+        from ..physics.magfield import Igrf, decimal_year
+        L = self.lq
+        h = float(L["h"])
+        n = max(2, int(L["horizon"] / h))
+        if getattr(self, "_igrf", None) is None or self._igrf.nmax != self.mag_deg:
+            self._igrf = Igrf(self.mag_deg, decimal_year(t0))
+        ig = self._igrf
+        ig.set_year(decimal_year(t0))
+        I = np.array(self.I, dtype=float).reshape(3, 3)
+        Ii = np.linalg.inv(I)
+        # target rate (constant in the target frame) and the linear model about the target
+        r0n = math.sqrt(dot(r0, r0))
+        hv = cross(r0, v0)
+        C0 = self.pt.target_dcm(mode, r0, v0)
+        wt = np.array(mtxv(C0, (hv[0] / r0n ** 2, hv[1] / r0n ** 2, hv[2] / r0n ** 2)))
+
+        def sk(a):
+            return np.array([[0.0, -a[2], a[1]], [a[2], 0.0, -a[0]], [-a[1], a[0], 0.0]])
+        W, IW = sk(wt), sk(I @ wt)
+        nz = 3 if L["ti"] > 0 else 0
+        N = 6 + nz + 3                       # + the estimated constant body torque (known, uncontrolled)
+        A = np.zeros((N, N))
+        A[0:3, 3:6] = np.eye(3)
+        A[3:6, 0:3] = -Ii @ (-IW @ W + W @ I @ W)
+        A[3:6, 3:6] = -Ii @ (-IW + W @ I + I @ W)
+        if nz:
+            A[6:9, 0:3] = np.eye(3)
+        A[3:6, N - 3:N] = Ii                # d(rate)/dt += I^-1 d
+        Phi = np.eye(N)
+        G = np.eye(N) * h
+        term = np.eye(N)
+        for j in range(1, 10):                    # series for expm(A h) and its integral
+            term = term @ A * (h / j)
+            Phi = Phi + term
+            G = G + term * (h / (j + 1))
+        # field along the predicted orbit, in the target frame (two-body propagation)
+        mu = astro.MU
+        rr, vv = np.array(r0, dtype=float), np.array(v0, dtype=float)
+
+        def acc(x):
+            return -mu * x / np.linalg.norm(x) ** 3
+        Bs = []
+        for k in range(n):
+            tk = t0 + k * h
+            th = astro.gmst(tk)
+            x, y, z = astro.eci_to_ecef(rr[0], rr[1], rr[2], th)
+            b = ig.field_ecef(x, y, z)
+            be = astro.ecef_to_eci(b[0], b[1], b[2], th)
+            C = self.pt.target_dcm(mode, tuple(rr), tuple(vv))
+            bt = mtxv(C, be)
+            Bk = np.zeros((N, 3))
+            Bk[3:6, :] = -Ii @ sk(bt) * self.on_frac       # tau = m x b = -[b x] m (on mtq_on_frac of the time)
+            Bs.append(G @ Bk)
+            k1v, k1r = acc(rr), vv                         # RK4 two-body step
+            k2v, k2r = acc(rr + 0.5 * h * k1r), vv + 0.5 * h * k1v
+            k3v, k3r = acc(rr + 0.5 * h * k2r), vv + 0.5 * h * k2v
+            k4v, k4r = acc(rr + h * k3r), vv + h * k3v
+            rr = rr + h / 6.0 * (k1r + 2 * k2r + 2 * k3r + k4r)
+            vv = vv + h / 6.0 * (k1v + 2 * k2v + 2 * k3v + k4v)
+        qa, qw = 1.0 / L["att"] ** 2, 1.0 / L["rate"] ** 2
+        q = [qa] * 3 + [qw] * 3 + ([qa / L["ti"] ** 2] * 3 if nz else []) + [0.0] * 3
+        Q = np.diag(q)
+        R = np.eye(3) / L["dip"] ** 2
+        Pm = Q.copy()
+        K = [None] * n
+        for k in range(n - 1, -1, -1):
+            Gk = Bs[k]
+            S = R + Gk.T @ Pm @ Gk
+            Kk = np.linalg.solve(S, Gk.T @ Pm @ Phi)
+            Pm = Q + Phi.T @ Pm @ (Phi - Gk @ Kk)
+            Pm = 0.5 * (Pm + Pm.T)
+            K[k] = Kk
+        if not nz:                                         # keep one state layout for the caller
+            K = [np.hstack([Kk[:, 0:6], np.zeros((3, 3)), Kk[:, 6:9]]) for Kk in K]
+        return {"t0": t0, "h": h, "K": K, "mode": mode}
+
+    def _auto(self, t1, q_true, gyro, mag, b2, ok, dt):
+        """Phase 25 auto mode: one task at a time, each held only within a tolerance cone and with
+        one rotation left free (the target follows the satellite in that rotation, so no error
+        builds up about it):
+          pass   (from auto_pass_lead before AOS to LOS): antenna X along the ground station Yagi's
+                 element (horizontal, square to the line of sight, gs.rf.roll), cone auto_pass_cone;
+                 free: roll about X;
+          thrust (auto_thrust on, not in a pass, sunlit, charge >= auto_thrust_soc): +Z on the
+                 velocity, cone auto_thrust_cone; free: roll about Z;
+          cruise (otherwise): X level (within auto_pre_align of a pass: its heading turned so X
+                 already lies along the Yagi element), camera tilted from nadir so the horizon sits at the edge of a
+                 view of +-auto_view_half (or upside down with the horizon at the other edge, if
+                 auto_upside_ok and it is already that way), cone auto_cruise_cone; free: heading
+                 (the rotation about the vertical, the one the torquers lose over the poles).
+        Sun: if the Sun stays within auto_sun_keepout of the camera axis for auto_sun_dwell, the
+        target turns away about the free axis (pass / cruise) or thrusting pauses until the
+        velocity is clear of the Sun. Law: as the axis modes (auto_gain / auto_pass_gain correction
+        outside half the cone, rate loop ax_tau with gyroscopic compensation; the rate about the free axis is
+        damped too, only its angle is left alone), projected across the field.
+        Returns (m, tau, rate error, pointing error, attitude error, error axis)."""
+        g = self.ctx.tm.v.item
+        A = self.au
+        r, vel = self._rv(t1)
+        up = _unit(r)
+        nad = (-up[0], -up[1], -up[2])
+        q_est = self._estimate(q_true)
+        R = q_to_dcm(q_est)
+        X, Z = (R[0], R[3], R[6]), (R[2], R[5], R[8])
+        i = self.i_sun
+        sun = _unit((g(i), g(i + 1), g(i + 2)))
+        sunlit = g(self.i_frac) > 0.5
+        rn2 = dot(r, r)
+        hv = cross(r, vel)
+        w_orb = (hv[0] / rn2, hv[1] / rn2, hv[2] / rn2)
+        # ---- task
+        vis = self.i_gvis is not None and g(self.i_gvis) > 0.5
+        naos = g(self.i_naos) if self.i_naos is not None else math.inf
+        pass_on = vis or (math.isfinite(naos) and naos <= A["lead"])
+        soc = g(self.i_soc) if self.i_soc is not None else 1.0
+        vh = _unit(vel)
+        if self.thrust_sun_block and angle(vh, sun) > A["keep"] + math.radians(10.0):
+            self.thrust_sun_block = False
+        thrust = A["thrust"] and not pass_on and sunlit and soc >= A["soc"] and not self.thrust_sun_block
+        task = 2 if pass_on else 3 if thrust else 1
+        if task != self.auto_task:
+            names = {1: "cruise", 2: "pass", 3: "thrust"}
+            if self.auto_task:
+                self.ctx.events.log("adcs", f"auto: {names.get(self.auto_task)} -> {names[task]}", source=self.name)
+            self.auto_task = task
+            self.sun_off, self.sun_t, self.p_prev = 0.0, 0.0, None
+        # ---- target (body->ECI columns), free axis (ECI), feed-forward rate (ECI), cone
+        if task == 1:
+            xh = tuple(X[k] - dot(X, up) * up[k] for k in range(3))
+            if math.isfinite(naos) and naos <= A["pre"]:     # pass ahead: turn the free heading so the
+                pe = self._yagi_e()                          # level antenna already lies along the Yagi
+                if pe is not None:
+                    ph = tuple(pe[k] - dot(pe, up) * up[k] for k in range(3))
+                    if dot(ph, ph) > 0.09:
+                        sg = 1.0 if dot(ph, xh) >= 0 else -1.0
+                        xh = (sg * ph[0], sg * ph[1], sg * ph[2])
+            if dot(xh, xh) < 0.09:                   # X near vertical: take the heading from Z instead
+                zh = tuple(Z[k] - dot(Z, up) * up[k] for k in range(3))
+                xh = cross(up, zh) if dot(zh, zh) > 1e-6 else cross(up, (1.0, 0.0, 0.0) if abs(up[0]) < 0.9 else (0.0, 1.0, 0.0))
+            Xt = _unit(xh)
+            c = angle(Z, nad)
+            if A["upside"]:
+                if self.up_branch and c < math.radians(80.0):
+                    self.up_branch = False
+                elif not self.up_branch and c > math.radians(100.0):
+                    self.up_branch = True
+            else:
+                self.up_branch = False
+            eta = math.asin(min(1.0, 6371008.8 / math.sqrt(rn2)))   # horizon angle from nadir
+            th = eta + A["half"] if self.up_branch else eta - A["half"]
+            hd = cross(up, Xt)
+            d = dot(Z, hd)
+            if abs(d) > 0.05:
+                self.hd_sign = 1.0 if d > 0 else -1.0
+            hd = tuple(self.hd_sign * x for x in hd)
+            Zt = tuple(math.cos(th) * nad[k] + math.sin(th) * hd[k] for k in range(3))
+            free, wff, cone = up, w_orb, A["c_cruise"]
+        elif task == 2:
+            p_ = self._yagi_e()
+            if p_ is None:
+                p_ = Xt = _unit(tuple(X[k] - dot(X, up) * up[k] for k in range(3)))
+            sg = 1.0 if dot(X, p_) >= 0 else -1.0
+            Xt = (sg * p_[0], sg * p_[1], sg * p_[2])
+            if A["pass_cam"] == "down":                                  # roll about X: camera as far down as it goes
+                zd = tuple(nad[k] - dot(nad, Xt) * Xt[k] for k in range(3))
+                if dot(zd, zd) < 1e-6:
+                    zd = tuple(Z[k] - dot(Z, Xt) * Xt[k] for k in range(3))
+            else:                                                        # roll about X: left where it is
+                zd = tuple(Z[k] - dot(Z, Xt) * Xt[k] for k in range(3))
+                if dot(zd, zd) < 1e-6:
+                    zd = tuple(nad[k] - dot(nad, Xt) * Xt[k] for k in range(3))
+            Zt = _unit(zd)
+            wff = (0.0, 0.0, 0.0)
+            if self.p_prev is not None and dt > 0:
+                pp = self.p_prev
+                dp = tuple((p_[k] - pp[k]) / dt for k in range(3))
+                wff = cross(p_, dp)
+            self.p_prev = p_
+            free, cone = Xt, A["c_pass"]
+        else:
+            Zt = vh
+            xr = tuple(X[k] - dot(X, Zt) * Zt[k] for k in range(3))       # roll about Z: left where it is
+            Xt = _unit(xr) if dot(xr, xr) > 1e-6 else _unit(hv)
+            free, wff, cone = Zt, w_orb, A["c_thrust"]
+        # ---- Sun: do not dwell with it in the camera axis
+        if sunlit and angle(Z, sun) < A["keep"]:
+            self.sun_t += dt
+        else:
+            self.sun_t = max(0.0, self.sun_t - dt)
+        if self.sun_t > A["dwell"]:
+            self.sun_t = 0.0
+            if task == 3:
+                self.thrust_sun_block = True
+                self.ctx.events.log("adcs", "auto: Sun along the thrust / camera axis, thrusting paused", source=self.name)
+            else:
+                self.sun_off += 2.0 * A["keep"]
+                self.ctx.events.log("adcs", "auto: Sun lingering in the camera axis, turning away", source=self.name)
+        if self.sun_off and task != 3:
+            Xt = _rot_vec(free, self.sun_off, Xt)
+            Zt = _rot_vec(free, self.sun_off, Zt)
+        Zt = _unit(tuple(Zt[k] - dot(Zt, Xt) * Xt[k] for k in range(3)))
+        Rt = from_columns(Xt, cross(Zt, Xt), Zt)
+        q_t = dcm_to_q(Rt)
+        v = self.ctx.tm.v
+        v[self.o_task] = task
+        v[self.o_qt:self.o_qt + 4] = q_t
+        # ---- control
+        m, tau, we, e, ang = self._track(R, q_est, q_t, wff, cone, A["gain_pass"] if task == 2 else A["gain"],
+                                         gyro, mag, b2, ok)
+        self.stage = 3 if ang <= cone else 2
+        aerr = q_angle(qmul(qconj(q_t), q_true))
+        Rq = q_to_dcm(q_true)
+        prim = (Rq[0], Rq[3], Rq[6]) if task == 2 else (Rq[2], Rq[5], Rq[8])
+        perr = angle(prim, Xt if task == 2 else Zt)
+        return m, tau, tuple(we), perr, aerr, e
+
+    def _track(self, R, q_est, q_t, wff, cone, gain, gyro, mag, b2, ok):
+        """Phase 25: tolerance-cone tracking law shared by auto and the banded level_hold.
+        Commanded body rate = feed-forward of the target's turn (wff, ECI) + a correction of
+        gain x (error beyond half the cone), capped at slew_rate, + the field-line bleed (spin along
+        the field is traded away through the turning field, fa_bleed); tracked with time constant
+        ax_tau and gyroscopic compensation, projected across the field.
+        Returns (m, tau, rate error, error axis, error angle)."""
+        qe = qmul(qconj(q_t), q_est)
+        ang = q_angle(qe)
+        vn = math.sqrt(qe[1] * qe[1] + qe[2] * qe[2] + qe[3] * qe[3])
+        e = (0.0, 0.0, 0.0)
+        if vn > 1e-12:
+            k = (2.0 if qe[0] >= 0 else -2.0) * 0.5 * ang / vn
+            e = (k * qe[1], k * qe[2], k * qe[3])
+        over = max(0.0, ang - 0.5 * cone)
+        sp = min(self.slew_rate, gain * over)
+        kc = -sp / ang if ang > 1e-9 else 0.0
+        wff_b = mtxv(R, wff)
+        gc = gyro if self.est_on else (gyro[0] - self.bias[0], gyro[1] - self.bias[1], gyro[2] - self.bias[2])
+        wd = [wff_b[j] + kc * e[j] for j in range(3)]
+        wb = self._bleed((gc[0] - wff_b[0], gc[1] - wff_b[1], gc[2] - wff_b[2]), mag, b2, self._bdot_inertial(R))
+        wd = [wd[j] + wb[j] for j in range(3)]
+        we = [wd[j] - gc[j] for j in range(3)]
+        I = self.I
+        Iw = (I[0] * gc[0] + I[1] * gc[1] + I[2] * gc[2], I[3] * gc[0] + I[4] * gc[1] + I[5] * gc[2],
+              I[6] * gc[0] + I[7] * gc[1] + I[8] * gc[2])
+        gyr = cross(gc, Iw)
+        kt = 1.0 / self.ax_tau
+        tau = (kt * (I[0] * we[0] + I[1] * we[1] + I[2] * we[2]) + gyr[0],
+               kt * (I[3] * we[0] + I[4] * we[1] + I[5] * we[2]) + gyr[1],
+               kt * (I[6] * we[0] + I[7] * we[1] + I[8] * we[2]) + gyr[2])
+        m = (0.0, 0.0, 0.0)
+        if ok and not self.ideal:
+            cm = cross(mag, tau)
+            m = (cm[0] / b2, cm[1] / b2, cm[2] / b2)
+            mx = max(abs(m[0]), abs(m[1]), abs(m[2]))
+            if mx > self.m_max > 0.0:
+                m = tuple(x * self.m_max / mx for x in m)
+        return m, tau, tuple(we), e, ang
+
+    def _spin_guard(self, gyro, mag, b2, dt, mode):
+        """Phase 25: spin along the field line. The torquers can only remove rotation across the
+        field; if they keep damping that part while the field slowly turns, the spin stays glued
+        to the field line and hardly decays (each small turn of the field only trims it by
+        cos(turn)). Escape: when the body has spun about the field line faster than spin_b_warn
+        (and little across it) for spin_b_time, coast with the torquers off. The angular
+        momentum then stays fixed in space while the field keeps turning, so after a while most
+        of the spin lies across the field and the normal controller removes it in one go. The
+        coast ends when the spin is 45 deg off the field line, has dropped below half of
+        spin_b_warn, or after 40 min. Returns True while coasting."""
+        if b2 <= 1e-18 or mode in (M_OFF, M_MANUAL):
+            self.spin_t, self.spin_on, self.spin_coast = 0.0, False, None
+            return False
+        bn = math.sqrt(b2)
+        gc = gyro if self.est_on else (gyro[0] - self.bias[0], gyro[1] - self.bias[1], gyro[2] - self.bias[2])
+        wn = math.sqrt(dot(gc, gc))
+        wp_ = dot(gc, mag) / bn
+        wx_ = math.sqrt(max(0.0, wn * wn - wp_ * wp_))
+        cond = abs(wp_) > self.spin_warn and wx_ < 0.5 * abs(wp_)
+        self.spin_t = getattr(self, "spin_t", 0.0) + dt if cond else 0.0
+        t = self.ctx.clock.t
+        coast = getattr(self, "spin_coast", None)
+        if coast is None and self.spin_t >= self.spin_time:
+            self.spin_on, self.spin_coast = True, t
+            self.ctx.events.log("adcs", f"Spinning about the field line at {math.degrees(abs(wp_)):.2f} deg/s: torquers off, "
+                                "coasting until the field turns away from the spin", source=self.name, level="warn")
+            return True
+        if coast is not None:
+            off = math.acos(min(1.0, abs(wp_) / wn)) if wn > 1e-9 else math.pi / 2
+            if off > math.radians(45.0) or wn < 0.5 * self.spin_warn or t - coast > 2400.0:
+                self.spin_coast, self.spin_t = None, 0.0
+                self.ctx.events.log("adcs", f"Spin now {math.degrees(off):.0f} deg off the field line: control resumed", source=self.name)
+                return False
+            return True
+        if getattr(self, "spin_on", False) and wn < 0.5 * self.spin_warn:
+            self.spin_on = False
+        return False
+
+    def _bleed(self, wrel, mag, b2, bd):
+        """Phase 25: field-line bleed. Rotation about the field line cannot be torqued away, but
+        the field direction turns in inertial space (bd = d(b_hat)/dt in the body); a small
+        commanded rotation across the field, on the side the field is turning to, trades it
+        off (same rule as the classic hold's fa_bleed). wrel = body rate relative to the target."""
+        if b2 <= 1e-18 or self.fa_bleed <= 0:
+            return (0.0, 0.0, 0.0)
+        bn = math.sqrt(b2)
+        bh = (mag[0] / bn, mag[1] / bn, mag[2] / bn)
+        bdp = tuple(bd[k] - dot(bd, bh) * bh[k] for k in range(3))
+        bdn = math.sqrt(dot(bdp, bdp))
+        if bdn <= 1e-9:
+            return (0.0, 0.0, 0.0)
+        kb = -self.fa_bleed * dot(wrel, bh) / bdn
+        cap = self.slew_rate / bdn                          # never command more than slew_rate across the field
+        kb = max(-cap, min(cap, kb))
+        return (kb * bdp[0], kb * bdp[1], kb * bdp[2])
+
+    def _yagi_e(self):
+        """Phase 25: ECI direction of the ground station Yagi's element (horizontal, square to the
+        line of sight; gs.rf.roll about the boresight), as the link model uses; None if unknown."""
+        if self.i_gaz is None:
+            return None
+        g = self.ctx.tm.v.item
+        az, el = g(self.i_gaz), g(self.i_gel)
+        sa, ca, se, ce = math.sin(az), math.cos(az), math.sin(el), math.cos(el)
+        hx, hy, hz = ca, -sa, 0.0                       # ENU: horizontal, normal to the boresight
+        ux, uy, uz = -se * sa, -se * ca, ce
+        cr, sr = math.cos(self.gs_roll), math.sin(self.gs_roll)
+        e = (cr * hx + sr * ux, cr * hy + sr * uy, cr * hz + sr * uz)
+        E = self.gs_enu
+        f = (E[0][0] * e[0] + E[1][0] * e[1] + E[2][0] * e[2], E[0][1] * e[0] + E[1][1] * e[1] + E[2][1] * e[2],
+             E[0][2] * e[0] + E[1][2] * e[1] + E[2][2] * e[2])     # ECEF
+        from ..physics.astro import gmst
+        th = gmst(self.ctx.clock.t)
+        c, s = math.cos(th), math.sin(th)
+        return _unit((c * f[0] - s * f[1], s * f[0] + c * f[1], f[2]))
+
+    def _axis_mode(self, mode, t1, q_true, gyro, mag, b2, ok):
+        """field_point: body Z along the field line (roll about it left free: that rotation is
+        the one the torquers cannot make, and it does not move the camera axis).
+        cartwheel: body Y on the orbit normal, spinning at cw_rate relative to the orbit frame
+        so the camera Z+ sweeps through nadir once per turn. sun_spin: body Z with ss_face
+        toward the Sun, spinning at ss_rate. One law for all three: commanded body rate =
+        feed-forward of the target axis' own turn + spin about the axis + ax_gain x pointing
+        error (capped at slew_rate), tracked with time constant ax_tau and gyroscopic
+        compensation (w x I w), projected across the field.
+        Returns (m, tau, rate error, pointing error)."""
+        g = self.ctx.tm.v.item
+        r, vel = self._rv(t1)
+        i = self.i_sun
+        sun = (g(i), g(i + 1), g(i + 2))
+        i = self.i_beci
+        b_eci = (g(i), g(i + 1), g(i + 2))
+        q_est = self._estimate(q_true)
+        R = q_to_dcm(q_est)
+        pt = self.pt
+        a_eci, _ref, _ph = pt.axis_target(mode, r, vel, sun, b_eci, t1, self.fp_sign)
+        if mode == M_FIELD and a_eci is not None:
+            sg = pt.field_sign(_unit(b_eci), r, self.fp_sign)
+            if self.fp_sign is not None and sg != self.fp_sign:
+                self.ctx.events.log("adcs", f"field_point: camera now {'along' if sg > 0 else 'against'} the field "
+                                    "(the field line crossed the horizontal)", source=self.name)
+            self.fp_sign = sg
+        Rt = q_to_dcm(q_true)
+        if mode == M_CART:
+            ab = (0.0, 1.0, 0.0)
+            a_true = (Rt[1], Rt[4], Rt[7])
+            spin = pt.cw_rate
+        else:
+            ab = (0.0, 0.0, 1.0)
+            a_true = (Rt[2], Rt[5], Rt[8])
+            spin = pt.ss_rate if mode == M_SUNSPIN else 0.0
+        if a_eci is None:
+            return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0
+        perr = angle(a_true, a_eci)
+        d = mtxv(R, a_eci)                                  # target axis in the body (estimate)
+        # feed-forward: the target axis' own turn rate (ECI), in the body
+        if mode == M_CART:
+            r2 = dot(r, r)
+            h = cross(r, vel)
+            wff = mtxv(R, (h[0] / r2, h[1] / r2, h[2] / r2))
+        elif mode == M_FIELD:
+            bd = self._bdot_inertial(R)                     # d(b_hat)/dt in the body
+            dd = (self.fp_sign or 1.0)
+            wff = cross(d, (dd * bd[0], dd * bd[1], dd * bd[2]))
+        else:
+            wff = (0.0, 0.0, 0.0)
+        c = cross(ab, d)                                    # rotate ab toward d
+        cn = math.sqrt(dot(c, c))
+        ang_ = math.atan2(cn, dot(ab, d))
+        if cn < 1e-9 and ang_ > 1.0:                       # exactly opposite: any axis across
+            c, cn = ((1.0, 0.0, 0.0) if mode != M_CART else (0.0, 0.0, 1.0)), 1.0
+        sp = min(self.slew_rate, self.ax_gain * ang_)
+        k = sp / cn if cn > 1e-12 else 0.0
+        wd = tuple(wff[j] + spin * ab[j] + k * c[j] for j in range(3))
+        gc = gyro if self.est_on else (gyro[0] - self.bias[0], gyro[1] - self.bias[1], gyro[2] - self.bias[2])
+        we = [wd[j] - gc[j] for j in range(3)]
+        if mode == M_FIELD:                                 # roll about the camera axis is left free
+            wa = dot(we, ab)
+            we = [we[j] - wa * ab[j] for j in range(3)]
+        I = self.I
+        Iw = (I[0] * gc[0] + I[1] * gc[1] + I[2] * gc[2], I[3] * gc[0] + I[4] * gc[1] + I[5] * gc[2],
+              I[6] * gc[0] + I[7] * gc[1] + I[8] * gc[2])
+        gyr = cross(gc, Iw)
+        kt = 1.0 / self.ax_tau
+        tau = (kt * (I[0] * we[0] + I[1] * we[1] + I[2] * we[2]) + gyr[0],
+               kt * (I[3] * we[0] + I[4] * we[1] + I[5] * we[2]) + gyr[1],
+               kt * (I[6] * we[0] + I[7] * we[1] + I[8] * we[2]) + gyr[2])
+        if mode == M_FIELD:
+            self.stage = 10
+        else:
+            ws = dot(gc, ab)
+            self.stage = 12 if abs(ws - spin) <= 0.2 * abs(spin) + 1e-4 else 11
+        if self.ideal or not ok:
+            return (0.0, 0.0, 0.0), tau, tuple(we), perr
+        cm = cross(mag, tau)
+        m = (cm[0] / b2, cm[1] / b2, cm[2] / b2)
+        mx = max(abs(m[0]), abs(m[1]), abs(m[2]))
+        if mx > self.m_max > 0.0:
+            m = tuple(x * self.m_max / mx for x in m)
+        return m, tau, tuple(we), perr
 
     def _sas(self, rerr, mag, b2, drive):
         """Short-term rate tracking (SAS): torque = I * rerr / sas_tau, only the part across
@@ -562,7 +1416,15 @@ class AdcsModule(SimModule):
         return (d[0] * k, d[1] * k, d[2] * k)
 
     def _estimate(self, q_true):
-        """Estimated attitude: truth rotated by a random knowledge error (no estimator modelled)."""
+        """Attitude the controllers use: the MEKF estimate (adcs.estimator = estimator), else the
+        truth rotated by a random knowledge error."""
+        if self.est_on and self.mekf is not None:     # phase 11 D
+            return self.mekf.q
+        q = self._estimate_noise(q_true)
+        self._q_used = q
+        return q
+
+    def _estimate_noise(self, q_true):
         if self.sig_att <= 0:
             return q_true
         e = self.rng.normal(size=3) * self.sig_att
@@ -596,6 +1458,14 @@ class AdcsModule(SimModule):
         return (g(i) + vx * age, g(i + 1) + vy * age, g(i + 2) + vz * age), (vx, vy, vz)
 
 
+def _opt(tm, cid):
+    """Offset of a channel that may not exist (module not loaded), else None."""
+    try:
+        return tm.offset(cid)
+    except KeyError:
+        return None
+
+
 def _rot_angle(n, a, b):
     """Signed rotation angle about unit axis n taking the projection of a onto that of b."""
     u = (a[0] - dot(a, n) * n[0], a[1] - dot(a, n) * n[1], a[2] - dot(a, n) * n[2])
@@ -606,3 +1476,13 @@ def _rot_angle(n, a, b):
 def _unit(a):
     n = math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
     return (a[0] / n, a[1] / n, a[2] / n)
+
+
+def _rot_vec(axis, ang, v):
+    """Rodrigues: v rotated by ``ang`` (rad) about unit ``axis``."""
+    c, sn = math.cos(ang), math.sin(ang)
+    kx, ky, kz = axis
+    d = kx * v[0] + ky * v[1] + kz * v[2]
+    cx, cy, cz = ky * v[2] - kz * v[1], kz * v[0] - kx * v[2], kx * v[1] - ky * v[0]
+    return (v[0] * c + cx * sn + kx * d * (1 - c), v[1] * c + cy * sn + ky * d * (1 - c),
+            v[2] * c + cz * sn + kz * d * (1 - c))

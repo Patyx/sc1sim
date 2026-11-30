@@ -27,7 +27,7 @@ import math
 
 from ..core.module import SimModule
 from ..physics import astro
-from ..physics.attmath import (HOLD_MODES, MODES, M_DETUMBLE, M_MANUAL, Pointing, dcm_to_q,
+from ..physics.attmath import (AXIS_MODES, HOLD_MODES, MODES, M_AUTO, M_DETUMBLE, M_MANUAL, Pointing, dcm_to_q,
                                q_to_dcm, qmul)
 
 
@@ -120,7 +120,7 @@ class AttitudeDynamics(SimModule):
         g = self.ctx.tm.v.item
         mode = int(g(self.i_mode))
         t1 = t + dt
-        if self.ideal and (mode in HOLD_MODES or mode == M_DETUMBLE):
+        if self.ideal and (mode in HOLD_MODES or mode in AXIS_MODES or mode == M_AUTO or mode == M_DETUMBLE):
             self._step_ideal(mode, t1, dt)
             return
         q, w = self.q, self.w
@@ -182,12 +182,27 @@ class AttitudeDynamics(SimModule):
         qp = self.q
         if mode == M_DETUMBLE:
             q, w = qp, (0.0, 0.0, 0.0)
+        elif mode == M_AUTO:            # phase 25: follow the ADCS auto target (adcs.q_target)
+            i = getattr(self, "i_qt", None)
+            if i is None:
+                try:
+                    i = self.i_qt = self.ctx.tm.offset("adcs.q_target")
+                except KeyError:
+                    i = self.i_qt = -1
+            g = self.ctx.tm.v.item
+            qt = (g(i), g(i + 1), g(i + 2), g(i + 3)) if i >= 0 else (0.0, 0.0, 0.0, 0.0)
+            q = qt if qt[0] * qt[0] + qt[1] * qt[1] + qt[2] * qt[2] + qt[3] * qt[3] > 0.5 else qp
+            if qp[0] * q[0] + qp[1] * q[1] + qp[2] * q[2] + qp[3] * q[3] < 0:
+                q = (-q[0], -q[1], -q[2], -q[3])
+            dq = qmul((qp[0], -qp[1], -qp[2], -qp[3]), q)
+            k = 2.0 / dt
+            w = (k * dq[1], k * dq[2], k * dq[3]) if mode == self.last_mode else (0.0, 0.0, 0.0)
         else:
             r, v = self._rv(t1)
             g = self.ctx.tm.v.item
             s = self.i_sun
             b = self.i_b
-            tgt = self.pt.target_dcm(mode, r, v, (g(s), g(s + 1), g(s + 2)), (g(b), g(b + 1), g(b + 2)))
+            tgt = self.pt.target_dcm(mode, r, v, (g(s), g(s + 1), g(s + 2)), (g(b), g(b + 1), g(b + 2)), t1)
             q = dcm_to_q(tgt) if tgt is not None else qp
             if qp[0] * q[0] + qp[1] * q[1] + qp[2] * q[2] + qp[3] * q[3] < 0:
                 q = (-q[0], -q[1], -q[2], -q[3])

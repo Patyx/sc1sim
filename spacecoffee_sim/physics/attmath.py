@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import math
 
-MODES = ["off", "detumble", "level_hold", "prograde", "retrograde", "manual"]
-M_OFF, M_DETUMBLE, M_LEVEL, M_PRO, M_RETRO, M_MANUAL = range(6)
+MODES = ["off", "detumble", "level_hold", "prograde", "retrograde", "manual",
+         "field_point", "cartwheel", "sun_spin", "auto"]  # phase 25: modes appended (indices of the old ones kept)
+M_OFF, M_DETUMBLE, M_LEVEL, M_PRO, M_RETRO, M_MANUAL, M_FIELD, M_CART, M_SUNSPIN, M_AUTO = range(10)
 HOLD_MODES = (M_LEVEL, M_PRO, M_RETRO)
+AXIS_MODES = (M_FIELD, M_CART, M_SUNSPIN)   # phase 25: one body axis pointed (plus a spin); roll free or spinning
 
 AXES = {"+X": (1.0, 0.0, 0.0), "-X": (-1.0, 0.0, 0.0), "+Y": (0.0, 1.0, 0.0),
         "-Y": (0.0, -1.0, 0.0), "+Z": (0.0, 0.0, 1.0), "-Z": (0.0, 0.0, -1.0)}
@@ -160,6 +162,7 @@ class Pointing:
     def __init__(self):
         self.x_sign = 1.0
         self.c = {}
+        self.fp_dir, self.cw_side, self.cw_rate, self.ss_face, self.ss_rate = "down", 1.0, 0.0, -1.0, 0.0
 
     @classmethod
     def from_params(cls, p):
@@ -172,11 +175,72 @@ class Pointing:
             zb = (math.sin(th), 0.0, math.cos(th))
             s.c[mode] = from_columns(xb, cross(zb, xb), zb)
             s.th[mode] = th
+        # phase 25: axis modes
+        s.fp_dir = p("adcs.fp_direction")
+        s.cw_side = 1.0 if p("adcs.cw_side") == "+normal" else -1.0
+        s.cw_rate = p("adcs.cw_rate")
+        s.ss_face = 1.0 if p("adcs.ss_face") == "+Z" else -1.0
+        s.ss_rate = p("adcs.ss_rate")
         return s
 
-    def target_dcm(self, mode, r, v, sun=None, b=None):
+    def target_dcm(self, mode, r, v, sun=None, b=None, t=0.0):
         c = self.c.get(mode)
-        return mxm(lvlh_dcm(r, v), c) if c is not None else None
+        if c is not None:
+            return mxm(lvlh_dcm(r, v), c)
+        if mode in AXIS_MODES:          # phase 25 (the ideal attitude model and displays)
+            a, ref, phase = self.axis_target(mode, r, v, sun, b, t)
+            if a is None:
+                return None
+            if mode == M_CART:          # body Y on the axis, +Z turning through nadir
+                L = lvlh_dcm(r, v)
+                nad, trk = (L[2], L[5], L[8]), (L[0], L[3], L[6])
+                z = tuple(math.cos(phase) * nad[k] + math.sin(phase) * trk[k] for k in range(3))
+                return from_columns(cross(a, z), a, z)
+            # field_point / sun_spin: body Z on the axis, X towards ref turned by phase about Z
+            x0 = norm(cross(cross(a, ref), a)) or norm(cross(a, (0.0, 0.0, 1.0))) or (1.0, 0.0, 0.0)
+            y0 = cross(a, x0)
+            cp, sp = math.cos(phase), math.sin(phase)
+            x = tuple(cp * x0[k] + sp * y0[k] for k in range(3))
+            return from_columns(x, cross(a, x), a)
+        return None
+
+    def axis_target(self, mode, r, v, sun, b, t=0.0, prev_sign=None):
+        """Phase 25: (pointed axis direction in ECI, reference for the free roll, spin phase rad).
+        field_point: body Z along the field line (fp_direction: along / against B, or down =
+        the sense that looks below the horizon, kept within 10 deg of horizontal by prev_sign);
+        cartwheel: body Y on the orbit normal (cw_side), spinning at cw_rate relative to LVLH;
+        sun_spin: body Z with ss_face toward the Sun, spinning at ss_rate."""
+        h = norm(cross(r, v))
+        if mode == M_FIELD:
+            bu = norm(b) if b is not None else None
+            if bu is None or h is None:
+                return None, None, 0.0
+            sg = self.field_sign(bu, r, prev_sign)
+            return (sg * bu[0], sg * bu[1], sg * bu[2]), (self.x_sign * h[0], self.x_sign * h[1], self.x_sign * h[2]), 0.0
+        if mode == M_CART:
+            if h is None:
+                return None, None, 0.0
+            return (self.cw_side * h[0], self.cw_side * h[1], self.cw_side * h[2]), None, self.cw_rate * t
+        if mode == M_SUNSPIN:
+            su = norm(sun) if sun is not None else None
+            if su is None:
+                return None, None, 0.0
+            f = self.ss_face            # body Z toward the Sun (+Z face) or away from it (-Z face)
+            return (f * su[0], f * su[1], f * su[2]), (0.0, 0.0, 1.0), self.ss_rate * t
+        return None, None, 0.0
+
+    def field_sign(self, bu, r, prev=None):
+        """Phase 25: +1 = body Z along B, -1 = against. 'down' picks the sense below the local
+        horizontal, with a 10 deg hysteresis band around horizontal when prev is given."""
+        if self.fp_dir == "along":
+            return 1.0
+        if self.fp_dir == "against":
+            return -1.0
+        ru = norm(r)
+        d = -dot(bu, ru) if ru is not None else 0.0     # > 0: B points below the horizon
+        if prev is not None and abs(d) < math.sin(math.radians(10.0)):
+            return prev
+        return 1.0 if d >= 0 else -1.0
 
     def target_rate_eci(self, mode, r, v):
         """Angular velocity of the target frame (= LVLH rate for the hold family), ECI."""

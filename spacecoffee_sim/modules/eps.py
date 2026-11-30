@@ -39,9 +39,10 @@ from .illum import PANELS, surface_props
 LOADS = (("obc", "obc", "obc"), ("housekeeping", "eps", "frame"), ("adcs", "adcs", "frame"),
          ("comms", "radio", "radio"), ("camera", "camera", "camera"), ("vat", "vat", "vat"),
          ("heater", "battery", "battery"), ("burn_xp", "wing.xp", "xp"),
-         ("burn_xm", "wing.xm", "xm"), ("burn_antenna", "antenna", "zp"))
+         ("burn_xm", "wing.xm", "xm"), ("burn_antenna", "antenna", "zp"),
+         ("obc_heater", "obc", "obc"))                       # phase 13: heating resistor on the OBC
 N_LOADS = len(LOADS)
-L_OBC, L_HK, L_ADCS, L_COMMS, L_CAM, L_VAT, L_HEAT, L_BXP, L_BXM, L_BANT = range(N_LOADS)
+L_OBC, L_HK, L_ADCS, L_COMMS, L_CAM, L_VAT, L_HEAT, L_BXP, L_BXM, L_BANT, L_OBCH = range(N_LOADS)
 OBC_MODES = ("full", "reduced", "light-sleep")
 _MONTH = 30 * 86400.0
 
@@ -66,6 +67,7 @@ class EpsModule(SimModule):
         self.o_pnet = add("eps.p_net", unit="mW", desc="Battery terminal power, + charging", group=G, entity="eps", truth_only=False)
         self.o_ploss = add("eps.p_conv_loss", unit="mW", desc="Total conversion loss (MPPTs + load converters)", group=G, entity="eps")
         self.o_pbl = add("eps.p_batt_loss", unit="mW", desc="Battery charge/discharge inefficiency + self-discharge", group=G, entity="battery")
+        self.o_psur = add("eps.p_surplus", unit="mW", desc="Power surplus: available MPPT output (uncurtailed) minus the loads, not counting the OBC heater (drives its bleed mode)", group=G, entity="eps")
         self.o_pcur = add("eps.p_curtailed", unit="mW", desc="Cell power not extracted (battery full or charge inhibited)", group=G, entity="eps")
         self.o_gen = add("eps.p_gen_avg", unit="mW", desc="Orbit-average available generation (MPPT output, uncurtailed), running over one period", group=G, entity="eps")
         self.o_cons = add("eps.p_cons_avg", unit="mW", desc="Orbit-average consumption (battery side), running over one period", group=G, entity="eps")
@@ -78,11 +80,23 @@ class EpsModule(SimModule):
         self.o_mppt = [add(f"eps.mppt_{k}.p_out", unit="mW", desc="MPPT output power", group=G, entity=f"mppt.{k}", truth_only=False) for k in PANELS]
         self.o_mppt_in = [add(f"eps.mppt_{k}.p_in", unit="mW", desc="MPPT input power (sum of its cells)", group=G, entity=f"mppt.{k}") for k in PANELS]
         self.o_panel = [add(f"eps.panel_{s}.p_out", unit="mW", desc=f"Electrical power extracted from the cells, {s}", group=G, entity=SURF_ENTITY[i]) for i, s in enumerate(SURFACES)]
+        # phase 25: what the cells could give (before curtailment), so orientation tests work at full charge
+        self.o_panel_av = [add(f"eps.panel_{s}.p_avail", unit="mW", desc=f"Electrical power the cells could give, {s} (before curtailment when the battery is full / charging inhibited)", group=G, entity=SURF_ENTITY[i], truth_only=False) for i, s in enumerate(SURFACES)]
+        self.o_mppt_av = [add(f"eps.mppt_{k}.p_avail", unit="mW", desc="MPPT output available (before curtailment)", group=G, entity=f"mppt.{k}", truth_only=False) for k in PANELS]
+        self.o_busav = add("eps.p_bus_avail", unit="mW", desc="Total MPPT output available onto the bus (before curtailment): the solar power the orientation gives", group=G, entity="eps", truth_only=False)
         self.o_qabs = [add(f"eps.panel_{s}.q_abs", unit="mW", desc=f"Absorbed Sun + albedo + Earth IR, {s} (heat before electrical extraction)", group="thermal", entity=SURF_ENTITY[i]) for i, s in enumerate(SURFACES)]
         self.o_load = [add(f"eps.load_{n}.p_batt", unit="mW", desc=f"Battery-side draw of load '{n}'", group=G, entity=e, truth_only=False) for n, e, _ in LOADS]
+        # phase 16: energy each load drew / each surface's cells delivered over the last orbit (running window)
+        self.o_eload = add("eps.e_orbit_load", unit="mWh", size=N_LOADS, desc="Energy drawn by each load (battery side) over the last orbit, running window of one period",
+                           group=G, entity="eps", labels=[n for n, _, _ in LOADS])
+        self.o_epanel = add("eps.e_orbit_panel", unit="mWh", size=N_SURF, desc="Energy extracted from the cells of each surface over the last orbit, running window of one period",
+                            group=G, entity="eps", labels=list(SURFACES))
+        self.o_epanel_av = add("eps.e_orbit_panel_avail", unit="mWh", size=N_SURF, desc="Energy the cells of each surface could have given over the last orbit (before curtailment), running window of one period",
+                               group=G, entity="eps", labels=list(SURFACES))
+        self.o_ebatt = add("eps.e_orbit_batt", unit="mWh", desc="Net battery energy over the last orbit (+ charged), running window of one period", group=G, entity="battery")
         self.o_cum = add("eps.heat_cum", unit="J", size=N_NODES, desc="Cumulative heat into each thermal node since mission start (for the thermal module)",
                          group="internal", entity="thermal", labels=list(NODES))
-        for lst in (self.o_mppt, self.o_mppt_in, self.o_panel, self.o_qabs, self.o_load):
+        for lst in (self.o_mppt, self.o_mppt_in, self.o_panel, self.o_qabs, self.o_load, self.o_panel_av, self.o_mppt_av):
             assert lst == list(range(lst[0], lst[0] + len(lst)))
         tm_ = self.ctx.tm
         self.i_flux, self.i_frac = tm_.offset("env.solar_flux"), tm_.offset("env.sun_fraction")
@@ -91,6 +105,11 @@ class EpsModule(SimModule):
         self.i_adcs = tm_.offset("adcs.p_demand")
         self.i_per = tm_.offset("orbit.period")
         self.i_T = None            # thermal and comms channels are declared after eps
+        # phase 11 C: fault channels (declared earlier by the faults module; None without it)
+        self.i_fmppt = tm_.offset("faults.mppt_dead") if "faults.mppt_dead" in {c.id for c in tm_.channels()} else None
+        if self.i_fmppt is not None:
+            self.i_fpanel, self.i_fpfac = tm_.offset("faults.panel"), tm_.offset("faults.panel_factor")
+        self.mppt_warned = False
 
     # ------------------------------------------------------------ configure
     def configure(self):
@@ -100,6 +119,7 @@ class EpsModule(SimModule):
             self.i_T = tm.offset("thermal.t.zp")
             assert tm.offset(f"thermal.t.{NODES[-1]}") == self.i_T + N_NODES - 1
             self.i_heat = tm.offset("thermal.heater_on")
+            self.i_oheat = tm.offset("thermal.obc_heater_on")       # phase 13
             self.i_comms, self.i_rf = tm.offset("comms.p_demand"), tm.offset("comms.p_rf")
         sp = surface_props(self.ctx.params)
         self.area = sp["area"]
@@ -115,6 +135,9 @@ class EpsModule(SimModule):
         self.M_node = np.zeros((N_NODES, N_SURF))
         self.M_node[sp["node"], np.arange(N_SURF)] = 1.0
         self.mppt_eff = np.array([p(f"mppt.{k}.efficiency") for k in PANELS])
+        # phase 11 C: surfaces of each panel option of faults.panel_degraded (faults.PANEL_OPTS[1:])
+        self.panel_surf = [[SURFACES.index(x) for x in ((k,) if not k.startswith("wing") else (k + "_outer", k + "_inner"))]
+                           for k in ("zm", "ym", "yp", "xp", "xm", "wing_xp", "wing_xm")]
         self.mppt_min = p("eps.mppt_min_input")   # phase 4: MPPT start-up minimum
         self.eta0, self.tco, self.tref = p("eps.cell_eff"), p("eps.cell_eff_tcoef"), p("eps.cell_t_ref")
         self.albedo, self.q_ir = p("thermal.albedo"), p("thermal.earth_ir")
@@ -130,9 +153,13 @@ class EpsModule(SimModule):
         self.m_adcs, self.m_comms = f(p("eps.adcs_stages")), f(p("eps.comms_stages"))
         self.cam = (p("camera.p_capture") * p("camera.capture_duty"), f(p("camera.p_capture_stages")))
         man = str(p("vat.manual"))   # phase 5: manual override of the thruster duty
-        duty = 1.0 if man == "on" else 0.0 if man == "off" else p("vat.duty")
+        duty = 1.0 if man in ("on", "prograde") else 0.0 if man == "off" else p("vat.duty")
         self.vat = (p("vat.p_charge") * duty, f(p("vat.p_charge_stages")))
+        self.vat_gated = man == "prograde"    # phase 21: draws only while a charge cycle runs (ops.vat_state)
+        if getattr(self, "i_vst", None) is None:   # -1: no ops module (no gating)
+            self.i_vst = self.ctx.tm.offset("ops.vat_state") if "ops.vat_state" in {c.id for c in self.ctx.tm.channels()} else -1
         self.heater = (p("battery.heater_power"), f(p("battery.heater_stages")))
+        self.obc_heater = (p("obc.heater_power"), f(p("obc.heater_stages")))     # phase 13
         self.burn = [(p(f"{e}.burn_power") if p(f"{e}.burn_on") else 0.0, f(p(f"{e}.burn_stages")))
                      for e in ("wing.xp", "wing.xm", "antenna")]
         self.M_load = np.zeros((N_NODES, N_LOADS))
@@ -165,6 +192,8 @@ class EpsModule(SimModule):
         self.buf_cons = np.zeros(self.avg_n)
         self.avg_i = self.avg_cnt = 0
         self.sum_gen = self.sum_cons = 0.0
+        self.buf_e = np.zeros((self.avg_n, N_LOADS + N_SURF + 1 + N_SURF))    # phase 16: per-step energy (J); phase 25: + available per surface
+        self.sum_e = np.zeros(N_LOADS + N_SURF + 1 + N_SURF)
         v = self.ctx.tm.v
         v[self.o_cum:self.o_cum + N_NODES] = 0.0
         self._publish_batt()
@@ -183,6 +212,8 @@ class EpsModule(SimModule):
         np.maximum(eta, 0.0, out=eta)
         p_av = sw * self.cell_area * eta * self.enabled      # W per surface
         q_abs = sw * self.area * self.alpha + (self.q_ir * self.area * self.eps_ir) * vf
+        if self.i_fmppt is not None:     # phase 11 C: dead MPPT, degraded panel
+            p_av = self._panel_faults(g, p_av)
         in_av = self.M_mppt @ p_av
         if self.mppt_min > 0.0:   # phase 4: an MPPT below its start-up input delivers nothing
             on = (in_av >= self.mppt_min).astype(float)
@@ -209,10 +240,13 @@ class EpsModule(SimModule):
             P[L_COMMS], m[L_COMMS] = max(0.0, g(self.i_comms)), self.m_comms
             P[L_CAM], m[L_CAM] = self.cam
             P[L_VAT], m[L_VAT] = self.vat
+            if self.vat_gated and self.i_vst >= 0 and round(g(self.i_vst)) != 1:
+                P[L_VAT] = 0.0
             P[L_HEAT], m[L_HEAT] = (self.heater if g(self.i_heat) > 0.5 else (0.0, 1.0))
             P[L_BXP], m[L_BXP] = self.burn[0]
             P[L_BXM], m[L_BXM] = self.burn[1]
             P[L_BANT], m[L_BANT] = self.burn[2]
+            P[L_OBCH], m[L_OBCH] = (self.obc_heater if g(self.i_oheat) > 0.5 else (0.0, 1.0))
             p_rf = min(max(0.0, g(self.i_rf)), P[L_COMMS])
         draw = P * m
         p_out = float(draw.sum())
@@ -285,6 +319,9 @@ class EpsModule(SimModule):
         if self.avg_cnt < self.avg_n:
             self.avg_cnt += 1
         gen, cons = self.sum_gen / self.avg_cnt, self.sum_cons / self.avg_cnt
+        e = np.concatenate((draw, p_ext, [bus_in - p_out], p_av)) * dt         # phase 16: orbit energy per load / surface (25: + available)
+        self.sum_e += e - self.buf_e[i]
+        self.buf_e[i] = e
 
         # ---- publish
         v[self.o_psol] = float(p_ext.sum())
@@ -296,6 +333,7 @@ class EpsModule(SimModule):
         v[self.o_ploss] = p_conv
         v[self.o_pbl] = p_bl
         v[self.o_pcur] = float(p_av.sum()) - float(p_ext.sum())
+        v[self.o_psur] = bus_av - (p_out - float(draw[L_OBCH]))     # phase 13: for the OBC heater bleed mode
         v[self.o_gen], v[self.o_cons] = gen, cons
         v[self.o_epos] = 1.0 if gen >= cons else 0.0
         nk = len(PANELS)
@@ -304,7 +342,34 @@ class EpsModule(SimModule):
         v[self.o_panel[0]:self.o_panel[0] + N_SURF] = p_ext
         v[self.o_qabs[0]:self.o_qabs[0] + N_SURF] = q_abs
         v[self.o_load[0]:self.o_load[0] + N_LOADS] = draw
+        v[self.o_eload:self.o_eload + N_LOADS] = np.maximum(self.sum_e[:N_LOADS], 0.0)
+        v[self.o_epanel:self.o_epanel + N_SURF] = np.maximum(self.sum_e[N_LOADS:N_LOADS + N_SURF], 0.0)
+        v[self.o_ebatt] = float(self.sum_e[N_LOADS + N_SURF])
+        b = N_LOADS + N_SURF + 1
+        v[self.o_epanel_av:self.o_epanel_av + N_SURF] = np.maximum(self.sum_e[b:b + N_SURF], 0.0)
+        v[self.o_panel_av[0]:self.o_panel_av[0] + N_SURF] = p_av
+        v[self.o_mppt_av[0]:self.o_mppt_av[0] + nk] = in_av * self.mppt_eff
+        v[self.o_busav] = bus_av
         self._publish_batt()
+
+    def _panel_faults(self, g, p_av):
+        """Phase 11 C: a degraded panel delivers panel_factor of its output; a dead MPPT's cells
+        deliver nothing (that sunlight stays on the panel as heat, like an MPPT below its minimum)."""
+        kp = int(g(self.i_fpanel))
+        if kp > 0:
+            p_av = p_av.copy()
+            p_av[self.panel_surf[kp - 1]] *= g(self.i_fpfac)
+        km = int(g(self.i_fmppt)) - 1
+        if km >= 0:
+            would = float(self.M_mppt[km] @ p_av)
+            p_av = p_av * (1.0 - self.M_mppt[km])
+            if not self.mppt_warned and would >= max(self.mppt_min, 1e-6):
+                self.mppt_warned = True     # observable consequence: no output with its cells in the Sun
+                self.ctx.events.log("eps", f"MPPT {PANELS[km]}: no output with {would * 1e3:.0f} mW of sunlight on its cells",
+                                    source=self.name, level="warn", data={"mppt": PANELS[km]})
+        else:
+            self.mppt_warned = False
+        return p_av
 
     def _publish_batt(self):
         v = self.ctx.tm.v

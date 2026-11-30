@@ -1,0 +1,265 @@
+# Inspector layout (phase 11 B). Read when the server starts: restart run.bat after editing.
+#
+# Per entity id: sections in display order, the most important first. Each section lists
+#   params:   parameter keys of that entity (without the entity prefix, e.g. `mode` for adcs.mode)
+#   channels: telemetry channel ids (full ids; a channel of another entity is shown here too)
+# Anything not listed stays in the Inspector below the listed sections, grouped by its YAML group.
+# An entity key ending in `.*` (face.*, wing.*) covers every entity with that prefix; `{k}` in a
+# channel id is replaced by the rest of the entity id (face.zm -> zm).
+#
+# color = what kind of setting the section holds (same meaning on every entity):
+#   amber  control: modes, switches, what you change most
+#   cyan   live state: the key telemetry to watch
+#   violet radio and link
+#   green  power
+#   red    thermal
+#   blue   tuning, sensors, model details
+#   grey   geometry and rarely changed values
+# desc (optional, phase 13): keywords shown while the section is folded (default: its first names)
+
+hidden: [radio.efficiency]   # parameter ids hidden from the Inspector and the PARAMS page
+
+entities:
+  adcs:
+    - section: Mode and controller
+      color: amber
+      params: [mode, detumble_next, controller, level_pitch, x_side]
+      channels: [adcs.mode, adcs.stage, adcs.rate, adcs.att_err, adcs.pitch_err, adcs.x_horizon_angle, adcs.detumbled]
+    - section: Attitude estimator
+      color: cyan
+      params: [estimator, est_rate, est_triad_init, est_init_err, est_mag_sigma, est_sun_sigma, est_bias_walk, est_css_lit]
+      channels: [adcs.est_status, adcs.est_err, adcs.est_sigma, adcs.bias_est, adcs.bias_err, adcs.q_est]
+    - section: Manual control (TORQUE / SAS)
+      color: amber
+      params: [manual_kind, manual_drive, manual_rate_x, manual_rate_y, manual_rate_z, manual_x, manual_y, manual_z]
+      channels: [adcs.rate_err, adcs.tau_cmd, adcs.tau_ach]
+    - section: Field and authority
+      color: cyan
+      channels: [adcs.auth, adcs.err_field_angle, adcs.ctrl_frac, adcs.rate_along_b, adcs.in_deadzone, adcs.att_err_axis]
+    - section: Torquers and power
+      color: green
+      params: [mtq_dipole, mtq_on_frac, mtq_power, res_dipole_comp]
+      channels: [adcs.mtq_dipole, adcs.p_demand, eps.load_adcs.p_batt]
+    - section: Classic hold tuning
+      color: blue
+      params: [sas_tau, sas_deadband, hold_gain, slew_rate, damp_rate, capture_cone]
+    - section: Damping tuning
+      color: blue
+      params: [bdot_tau, rate_fast, rate_slow, auth_strong, auth_soft, deadband, detumble_rate, detumble_hold]
+    - section: Field-aware tuning
+      color: blue
+      params: [fa_rate, fa_gain, fa_band, fa_auth, fa_bleed, fa_plan_ratio, fa_rate_deadband, fa_att_deadband, deadzone_cone]
+    - section: Sensors
+      color: blue
+      params: [att_knowledge_err, mag_noise, mag_bias, mag_bias_rand, mag_scale, mag_misalign, mag_res, gyro_noise, gyro_bias, css_axes, css_noise, css_min]
+      channels: [adcs.mag_b, adcs.gyro_b, adcs.css, adcs.sun_b, adcs.sun_valid]
+
+  radio:
+    - section: Link state
+      color: cyan
+      params: [mode, sf_mode, tx_power]
+      channels: [comms.link_up, comms.margin, comms.sf, comms.snr, comms.ul_margin, comms.bitrate, comms.throughput, comms.tx_frac]
+    - section: Packets and drops
+      color: violet
+      params: [packet_link, per_width_db, link_sample, drop_burst]
+      channels: [comms.per, comms.pass_pk_sent, comms.pass_pk_lost, comms.pass_pk_retried, comms.pk_margin, comms.per_model, comms.pk_airtime, comms.pk_sent, comms.pk_lost, comms.pk_retried]
+    - section: LoRa
+      color: violet
+      params: [freq, bw, sf, sf_fast, cr, ldro_auto, sf_up_margin, sf_hyst, sf_dwell, snr_req, link_dl_only]
+    - section: Satellite receiver
+      color: violet
+      params: [nf, ext_noise, cable_loss, impl_loss]
+      channels: [comms.ul_prx, comms.ul_noise, comms.ul_snr]
+    - section: Power
+      color: green
+      params: [p_tx, p_rx, p_sleep, pa_eff, tx_duty, beacon_len, beacon_period]
+      channels: [comms.p_demand, comms.p_rf, eps.load_comms.p_batt]
+    - section: Downlink queue
+      color: grey
+      params: [q_log_kb, q_thumb_kb, q_hq_kb, q_init_log, q_init_thumb, q_init_hq, q_log_period]
+      channels: [comms.queue_kB, comms.queue_n, comms.down_kB, comms.pass_kB]
+
+  antenna:
+    - section: Pattern
+      color: violet
+      params: [gain, null_floor, stowed_loss]
+      channels: [comms.ant_gain, comms.ant_angle, comms.fade, comms.gs_b]
+    - section: Deployment
+      color: amber
+      params: [burn_on, burn_time, burn_retries, burn_power]
+      channels: [eps.load_burn_antenna.p_batt]
+    - section: Thermal
+      color: red
+      params: [alpha, eps, g_face, cp, thickness, density]
+      channels: [thermal.t.antenna]
+
+  gs:
+    - section: Pass
+      color: cyan
+      params: [min_elev]
+      channels: [gs.in_view, gs.el, gs.az, gs.range, gs.next_aos_in, gs.next_max_el, gs.doppler, comms.margin, comms.link_up]
+    - section: RF
+      color: violet
+      params: [tx_power, antenna_gain, antenna]
+    - section: Site
+      color: grey
+      params: [lat, lon, alt]
+
+  gs.rf:
+    - section: Polarization
+      color: violet
+      params: [pol_rx, pol_tx, roll, pol_iso, ar_loss, pol_mode, pol_fixed]
+      channels: [comms.pol_loss, comms.pol_angle_deg, comms.pol_geom_deg, comms.faraday_deg, comms.dl.branch]
+    - section: Receive chain and noise
+      color: violet
+      params: [lna_at_antenna, nf, lna_gain, rx_nf, feed_loss, cable_loss, t_sky, ext_noise, impl_loss]
+      channels: [comms.dl_prx, comms.dl_noise, comms.dl.t_sys, comms.dl.nf_sys]
+    - section: Ionosphere
+      color: cyan
+      channels: [comms.vtec, comms.stec, comms.b_par]
+    - section: Beam and path
+      color: blue
+      params: [beamwidth, max_point_loss, atm_loss, atm_height]
+
+  gs.rotator:
+    - section: Tracking
+      color: cyan
+      params: [tracking, preposition]
+      channels: [comms.rot_state, comms.point_err, comms.point_loss, comms.rot_az, comms.rot_el]
+
+  iono:
+    - section: TEC model
+      color: violet
+      params: [enabled, vtec_day_peak, vtec_night, peak_hour, day_width, solar_activity]
+      channels: [comms.vtec, comms.stec, comms.faraday_deg]
+    - section: Path losses
+      color: violet
+      params: [absorption, scint_margin, scint_exp, pre_aos]
+    - section: Geometry
+      color: grey
+      params: [shell_height, frac_below_sat]
+
+  link:
+    - section: Downlink summary
+      color: violet
+      channels: [comms.dl.margin, comms.dl.snr, comms.dl.prx, comms.dl.noise, comms.dl.pol, comms.dl.branch, comms.dl.prx_h, comms.dl.prx_v]
+    - section: Uplink summary
+      color: violet
+      channels: [comms.ul.margin, comms.ul.snr, comms.ul.prx, comms.ul.noise, comms.ul.pol]
+
+  battery:
+    - section: Charge
+      color: cyan
+      channels: [eps.soc, eps.v_batt, eps.e_batt, eps.load_cutoff, eps.charge_inhibit]
+    - section: Heater
+      color: red
+      params: [heater_mode, heater_setpoint, heater_hyst, heater_power, heater_enabled]
+      channels: [thermal.t_batt, thermal.t.battery, thermal.heater_on, eps.load_heater.p_batt]
+    - section: Cell model
+      color: green
+      params: [capacity, v_nom, soc_init, soc_cutoff, soc_reconnect, p_charge_max, soc_max, charge_min_temp, charge_eff, discharge_eff, self_discharge, ocv_curve]
+
+  eps:
+    - section: Energy balance
+      color: cyan
+      channels: [eps.p_net, eps.p_bus_in, eps.p_load, eps.p_gen_avg, eps.p_cons_avg, eps.energy_positive, eps.p_solar]
+    - section: Losses and curtailment
+      color: green
+      params: [conv_eff, mppt_min_input]
+      channels: [eps.p_conv_loss, eps.p_curtailed, eps.p_solar_avail, eps.p_delivered]
+    - section: Cells
+      color: green
+      params: [cell_eff, cell_eff_tcoef, cell_t_ref]
+
+  vat:
+    - section: Firing
+      color: amber
+      params: [manual, prograde_cos]
+      channels: [ops.vat_state, ops.vat_prograde_cos, ops.vat_pulses, ops.vat_pulses_left, ops.vat_dv, ops.vat_impulse, ops.vat_budget_left]
+    - section: Orbit effect
+      color: cyan
+      channels: [ops.orbit_speed, ops.orbit_apogee, ops.vat_apogee_gain, ops.vat_energy]
+    - section: Pulse
+      color: blue
+      params: [pulse_rate, impulse_bit, e_pulse]
+    - section: Power
+      color: green
+      params: [p_charge, duty]
+      channels: [eps.load_vat.p_batt, thermal.t.vat]
+
+  camera:
+    - section: Imaging
+      color: amber
+      params: [fov_h, t_capture_small, t_compress_small, t_capture_large, t_compress_large]
+      channels: [ops.capturing, ops.compressing, ops.images_onboard]
+    - section: Power
+      color: green
+      params: [p_capture, capture_duty]
+      channels: [eps.load_camera.p_batt, thermal.t.camera]
+
+  obc:
+    - section: Computer
+      color: amber
+      params: [mode, reduced_duty]
+      channels: [ops.storage_used, ops.storage_free, eps.load_obc.p_batt, thermal.t.obc]
+    - section: Heater
+      color: red
+      params: [heater_mode, heater_power, heater_setpoint, heater_hyst, bleed_soc, bleed_soc_hyst, bleed_surplus, bleed_surplus_hyst, heater_stages]
+      channels: [thermal.obc_heater_on, eps.load_obc_heater.p_batt, eps.p_surplus]
+
+  face.*:
+    - section: Solar
+      color: green
+      params: [enabled, cells, cell_area, mppt]
+      channels: ["eps.panel_{k}.p_out", "illum.{k}", "illum.vf.{k}"]
+    - section: Thermal
+      color: red
+      params: [alpha_cell, eps_cell, alpha_finish, eps_finish, mass, cp, g_frame]
+      channels: ["thermal.t.{k}", "eps.panel_{k}.q_abs"]
+
+  wing.*:
+    - section: Solar
+      color: green
+      params: [enabled, cell_area_outer, cell_area_inner, mppt]
+      channels: ["eps.panel_wing_{k}_outer.p_out", "eps.panel_wing_{k}_inner.p_out", "illum.wing_{k}_outer", "illum.wing_{k}_inner"]
+    - section: Deployment
+      color: amber
+      params: [deploy_angle, burn_on, burn_time, burn_power]
+      channels: ["eps.load_burn_{k}.p_batt"]
+    - section: Thermal
+      color: red
+      params: [thermal_link, alpha_cell, eps_cell, alpha_finish, eps_finish, mass, cp]
+      channels: ["thermal.t.wing_{k}", "eps.panel_wing_{k}_outer.q_abs", "eps.panel_wing_{k}_inner.q_abs"]
+
+  thermal:
+    - section: Totals
+      color: red
+      channels: [thermal.t.frame, thermal.q_in, thermal.q_rad, thermal.e_stored]
+    - section: Environment
+      color: red
+      params: [albedo, earth_ir, t_space]
+    - section: Conductances
+      color: red
+      params: [g_battery, g_obc, g_radio, g_camera, g_vat, g_stowed]
+    - section: Internal radiation
+      color: red
+      params: [rad_internal, eps_interior, rad_areas]
+
+  att:
+    - section: Attitude model
+      color: amber
+      params: [model, tipoff_rate]
+      channels: [att.rate, att.w_b, att.h]
+    - section: Disturbances
+      color: blue
+      params: [res_dipole, cp, dist_torque, gravity_gradient, aero]
+      channels: [att.tau_dist, att.tau_mtq]
+
+  faults:
+    - section: Active faults (truth only)
+      color: red
+      params: [mtq_x, mtq_y, mtq_z, mag, gyro, css_dead, deploy_wing_xp, deploy_wing_xm, deploy_antenna, mppt_dead, panel_degraded, radio_silent, radio_reset, tx_degrade, heater, thermistor_offset, obc_reboot]
+      channels: [faults.active, faults.radio_silent, faults.obc_down, faults.obc_reboots]
+    - section: Fault settings
+      color: grey
+      params: [mag_bias_jump, gyro_bias_jump, panel_factor, radio_reset_time, obc_reboot_time]

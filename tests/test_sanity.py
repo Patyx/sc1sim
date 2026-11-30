@@ -110,6 +110,34 @@ def test_determinism_seed_and_chunking():
     RESULTS["determinism"] = "identical telemetry after 3500 ticks with different chunking + same param edit"
 
 
+def test_inspector_layout_ids():
+    """phase 11: every parameter key and channel id in config/inspector.yaml exists, colours are known."""
+    sim = Simulation()
+    lay = sim.cfg.inspector or {}
+    colors = {"amber", "cyan", "violet", "green", "red", "blue", "grey"}
+    ents = [e.id for e in sim.entities]
+    chans = {c.id for c in sim.tm.channels()}
+    n = 0
+    for pid in lay.get("hidden", []):
+        assert pid in sim.params, pid
+    for key, sections in (lay.get("entities") or {}).items():
+        wild = key.endswith(".*")
+        targets = [e for e in ents if e.startswith(key[:-1])] if wild else [key]
+        assert targets and all(t in ents for t in targets), key
+        for sec in sections:
+            assert sec.get("color") in colors, (key, sec.get("section"))
+            # an entry must exist on the entity (patterns: on at least one entity they match;
+            # the Inspector skips ids an entity does not have, e.g. face.zp has no cells)
+            for pk in sec.get("params", []) or []:
+                assert any(f"{t}.{pk}" in sim.params for t in targets), f"{key}: {pk}"
+                n += 1
+            for cid in sec.get("channels", []) or []:
+                assert any(cid.replace("{k}", t[len(key) - 1:] if wild else "") in chans for t in targets), f"{key}: {cid}"
+                n += 1
+    RESULTS["inspector"] = f"{n} inspector.yaml entries resolve"
+    assert n > 200
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

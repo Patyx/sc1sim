@@ -74,7 +74,13 @@ def trial(cfg_dir, cfg: dict, seed: int, progress=None, cancel=None, frac0=0.0, 
     off = {c: tm._ch[c].offset for _, c, *_ in SERIES}
     o_inband = {c: tm._ch[c].offset for c in ("adcs.x_horizon_angle", "adcs.pitch_err", "adcs.att_err",
                                               "adcs.in_deadzone", "adcs.mode", "adcs.detumbled",
-                                              "adcs.p_demand", "att.rate", "adcs.mtq_dipole")}
+                                              "adcs.p_demand", "att.rate", "adcs.mtq_dipole",
+                                              "adcs.est_err", "adcs.est_status", "env.sun_fraction")}   # phase 11 D
+    st_names = list(tm._ch["adcs.est_status"].enum or [])
+    st_init, st_sun = st_names.index("init"), st_names.index("sun-aided")
+    est_sun: list[float] = []
+    est_ecl: list[float] = []
+    n_sun_aided = n_est = 0
     hold_modes = {i for i, mname in enumerate(tm._ch["adcs.mode"].enum or []) if mname in ("level_hold", "prograde", "retrograde")}
     stage_names = list(tm._ch["adcs.stage"].enum or [])
     cone = float(p.get("adcs.capture_cone"))
@@ -117,6 +123,15 @@ def trial(cfg_dir, cfg: dict, seed: int, progress=None, cancel=None, frac0=0.0, 
                     n_band += 1
                 if v[o_inband["adcs.in_deadzone"]] > 0.5:
                     n_dz += 1
+        st = int(round(v[o_inband["adcs.est_status"]]))           # phase 11 D: knowledge error once fixed
+        if st != st_init:
+            n_est += 1
+            n_sun_aided += st == st_sun
+            fr = v[o_inband["env.sun_fraction"]]
+            if fr > 0.99:
+                est_sun.append(v[o_inband["adcs.est_err"]])
+            elif fr < 0.01:
+                est_ecl.append(v[o_inband["adcs.est_err"]])
         if sec >= n_sec // 2:
             rates_late.append(rate)
         if sec % sample == 0:
@@ -145,6 +160,11 @@ def trial(cfg_dir, cfg: dict, seed: int, progress=None, cancel=None, frac0=0.0, 
         "peak_dipole": peak_m / m_max * 100.0 if m_max > 0 else None,
         "adcs_mW": e_adcs / n_sec * 1e3,
         "mtq_Wh": e_mtq / 3600.0,
+        # phase 11 D: attitude knowledge (adcs.estimator); truth_noise gives the knowledge-noise error
+        "est_sun_med": float(np.median(est_sun)) * DEG if est_sun else None,
+        "est_ecl_med": float(np.median(est_ecl)) * DEG if est_ecl else None,
+        "est_ecl_max": float(np.max(est_ecl)) * DEG if est_ecl else None,
+        "sun_aided": n_sun_aided / n_est * 100.0 if n_est else None,
     }
     series = {"t_s": ts, **cols}
     return series, met, stage_names, sample
@@ -162,6 +182,10 @@ METRICS = [  # key, label, unit
     ("peak_dipole", "Peak commanded dipole (of mtq_dipole)", "%"),
     ("adcs_mW", "ADCS power, average (at the load)", "mW"),
     ("mtq_Wh", "Magnetorquer energy (at the load)", "Wh"),
+    ("est_sun_med", "Attitude knowledge error in sunlight, median (after the first fix)", "deg"),
+    ("est_ecl_med", "Attitude knowledge error in eclipse, median", "deg"),
+    ("est_ecl_max", "Attitude knowledge error in eclipse, max", "deg"),
+    ("sun_aided", "Estimator: time sun-aided (field + Sun), after the first fix", "%"),
 ]
 
 

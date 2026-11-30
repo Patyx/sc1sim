@@ -146,3 +146,140 @@ a log every 90 min.
   `efficiency`, the power uses `tx_duty`).
 * Duty cycle within a 1 s step is a fraction, not a switched waveform.
 * A partial step after the queue empties is still counted as TX time.
+
+# Phase 11: full link budget, ionosphere, polarization options, packets
+
+Files: `modules/comms.py`, `physics/link.py` (Friis noise, polarization helpers),
+`physics/iono.py` (TEC, pierce point, Faraday), `physics/lora.py` (fixed framing,
+airtime, PER). Rate and order unchanged (1 s, 70). New inputs: `att.w_b` (packet
+samples), parameters `iono.*`, `env.mag.degree` (IGRF at the pierce point).
+
+## Budget chain (both directions)
+One contiguous channel block per direction, entity `link` ("Link budget"), groups
+`downlink` / `uplink`. Losses are stored as positive dB.
+
+| term | downlink (sat -> gs) | uplink (gs -> sat) |
+|---|---|---|
+| `tx_power` dBm | `radio.tx_power` | `gs.tx_power` |
+| `tx_feed` dB | `radio.cable_loss` | `gs.rf.feed_loss + gs.rf.cable_loss` |
+| `tx_gain` dBi | dipole pattern toward the gs (stowed: peak - stowed_loss) | `gs.antenna_gain` |
+| `tx_point` dB | 0 (pattern is in the gain) | Yagi pointing loss |
+| `pol` dB | see Polarization | see Polarization |
+| `fspl`, `atm`, `iono`, `scint` dB | FSPL, `gs.rf.atm_loss`, `iono.absorption` (0 when iono off), `iono.scint_margin` | same |
+| `rx_gain` dBi | `gs.antenna_gain` | dipole pattern |
+| `rx_point` dB | Yagi pointing loss | 0 |
+| `rx_feed` dB | `feed_loss` (+ `cable_loss` when `lna_at_antenna` is off) | `radio.cable_loss` |
+| `prx` dBm | sum of the above (= `comms.dl_prx`) | (= `comms.ul_prx`) |
+| `t_sys` K, `nf_sys` dB, `noise` dBm | ground chain | satellite chain |
+| `snr`, `snr_req`, `impl`, `margin` dB | `gs.rf.impl_loss` | `radio.impl_loss` |
+
+`margin = snr - snr_req[SF] - impl`; `comms.margin` = `comms.dl.margin`,
+`comms.ul_margin` = `comms.ul.margin`. The SF switch uses the downlink margin at
+`sf_fast` including the implementation loss.
+
+## Noise (Friis)
+Referenced at the first active stage input (after `rx_feed`, which the signal chain
+also subtracts): `T_sys = T_ant / L + (1 - 1/L) T0 + T_e(stages)`, N = k T_sys B.
+`T_ant = t_sky + T0 10^(Fa/10)` (Fa = `ext_noise`, ITU-R P.372).
+Ground, `lna_at_antenna` on: L = feed_loss; stages LNA (`nf`, `lna_gain`), coax
+(`cable_loss` at T0), receiver (`rx_nf`). Off: L = feed_loss + cable_loss; stages
+LNA, receiver. Satellite: T_ant = T0 10^(radio.ext_noise/10), L = `radio.cable_loss`,
+stage receiver (`radio.nf`). `nf_sys` = noise figure of everything behind the antenna
+terminals, so a lossy cable before the LNA shows up dB for dB.
+Change vs phase 10: the old model took the 2 dB ground cable off the signal but not the
+noise; with the default masthead LNA the downlink margin is ~1.7 dB higher before the
+new implementation loss (1 dB) and scintillation margin (1 dB).
+
+## Ionosphere (`iono.*`, switch `iono.enabled`)
+Pierce point of the gs -> sat line at `shell_height` (spherical Earth),
+local solar time there (Sun right ascension and GMST), geomagnetic latitude from the
+IGRF dipole terms. VTEC = solar_activity [vtec_night + (vtec_day_peak - vtec_night) D]
+cos(lat_m) / cos(lat_m,gs), D = cos(pi (lst - peak_hour) / day_width) inside the bulge,
+0 outside. STEC = VTEC x single-layer mapping 1/sqrt(1 - (R cos el / (R + h))^2)
+x `frac_below_sat`. Faraday: Omega = 2.36e4 B_par STEC / f^2 with B_par = IGRF field
+(degree `env.mag.degree`) at the pierce point along the gs -> sat direction. Computed
+while in view; out of view `comms.vtec` is the gs-zenith value and STEC, Omega are 0.
+Channels (entity `gs.rf`, group ionosphere): `comms.vtec`, `comms.stec` (TECU),
+`comms.faraday_deg` (deg), `comms.b_par` (uT), `comms.pol_angle_deg` (downlink
+mismatch, geometry + Faraday, -90..90), `comms.pol_geom_deg`.
+
+## Polarization (`gs.rf.pol_rx`, `gs.rf.pol_tx`)
+Signed geometric angle psi from the ground H element (horizontal, normal to the
+boresight, rolled by `roll`) to the dipole axis, both projected on the plane normal to
+the line of sight, right-handed about gs -> sat. Faraday rotation is right-handed about
+the field, so about that line it is the same for both directions (non-reciprocal):
+downlink mismatch psi + Omega, uplink psi - Omega. PLF = cos^2 + 10^(-pol_iso/10) sin^2.
+* `single_linear`: one Yagi, both directions on it.
+* `dual_linear`: H and V (= H + 90 deg) Yagis, separate receivers. `comms.dl.prx_h/_v`,
+  `comms.dl.branch` (stronger, used for the 1 s budget). Packets: either receiver may
+  decode, P_ok = 1 - PER_H PER_V with independent draws. Uplink on `pol_tx` H, V or
+  circular (both Yagis through a hybrid: 3 dB + `ar_loss`).
+* `circular`: 3.01 dB + `ar_loss` both ways, no Faraday or geometry effect.
+* `pol_mode = fixed` still overrides everything with `pol_fixed`.
+
+## Packets (`radio.packet_link`, default on)
+Framing is fixed in `physics/lora.py` (owner's decision): 255-byte payload (4-byte
+fragment address + 251 bytes of item data), explicit header, CRC on, 8-symbol
+preamble, LDRO by `radio.ldro_auto`. Airtime from the Semtech formula
+(SF7 full packet 399.6 ms, SF10 2295.8 ms at 125 kHz, CR 4/5).
+* While `radio.mode = downlink`, the link is up and data is queued, packets go back to
+  back with a listen gap of airtime (1 - tx_duty) / tx_duty after each one; beacons are
+  suspended. A packet started keeps its SF and is always completed (also across
+  LOS or a mode change).
+* Inside each packet the dipole gain and polarization are re-evaluated every
+  `radio.link_sample` (first sample half an interval after the start; at least one per
+  packet). The attitude at a sample is propagated back from the step end with the
+  body rate `att.w_b`; the other terms are this step's values. Out of view every sample
+  fails. The packet is lost with PER(worst margin), PER = logistic centred at 0 dB,
+  90 % -> 10 % over `radio.per_width_db`, drawn from the seeded `comms` RNG.
+* Queue items are split into 251-byte fragments. Order: new fragments of the head
+  item, then its lost ones (re-sent after the rest of the item), then the next item.
+  An item is complete when every fragment arrived. Radio off or packet model switched
+  off mid-packet: that fragment goes back for a re-send.
+* `comms.bitrate` = item data per airtime x tx_duty at the active SF (no losses);
+  `comms.throughput` = data actually received over the step. `pass_kB` integrates
+  `bitrate` while the link is up (capacity, as before).
+* Off: the phase-10 bit-rate model (raw rate x `radio.efficiency`, drained in bytes).
+Channels (entity radio, group packets): `comms.pk_sent`, `pk_lost`, `pk_retried`
+(totals), `comms.pass_pk_sent/_lost/_retried`, `comms.per` (pass so far),
+`comms.per_model` (PER curve at the current margin), `comms.throughput`,
+`comms.pk_margin` (worst margin of the last packet), `comms.pk_airtime`.
+Events (kind comms): "Drop burst: N packets lost in a row ..." (level warn) when at
+least `radio.drop_burst` consecutive packets were lost; the pass summary adds
+`packets_sent, packets_lost, packets_retried, per, throughput, max_faraday`.
+`list_items()` adds `packets_total, packets_done, packets_lost` (waiting for a re-send),
+`packets_resent` and `cells` (grid string, <= 400 cells: `.` pending, `o` received,
+`x` lost and waiting, `r` received after a re-send).
+
+## Performance
+Bench 25,500 ticks/s (phase 10: 26,400); while in view and sending packets ~17,500 ticks/s.
+
+## Phase 11 assumptions (`# ASSUMED` in YAML)
+Implementation loss 1 dB each end; PER width 1.5 dB; link sample 0.1 s; drop burst 3;
+ground feed loss 0.3 dB, LNA gain 20 dB, receiver NF 6 dB, sky 100 K, masthead LNA;
+circular axial-ratio penalty 0.5 dB; ionosphere: day peak 30 TECU, night 5 TECU,
+peak 14 h, bulge width 14 h, activity 1.0, shell 350 km, 60 % of the column below the
+satellite, absorption 0.1 dB, scintillation margin 1 dB; atmospheric loss now tropospheric only.
+
+## Phase 11 not handled
+* The pierce-point field and TEC use a spherical Earth and a thin shell; no plasmasphere
+  above the satellite, no storms, no latitude structure beyond cos(lat_m).
+* Inside a 1 s step only the attitude changes between samples (range, pointing, Faraday
+  and SF are the step's values).
+* No uplink packets: commands still arrive instantly while `comms.ul_ok`.
+* No ACK protocol or ground request traffic (the ground is assumed to report missing
+  fragments); a fragment lost at the very end of a pass waits for the next pass.
+* Branch switching for the 1 s budget picks the stronger branch; no combining gain (MRC).
+* Satellite receiver noise uses T0 for the physical temperature of its feed.
+
+# Phase 12: elevation-dependent losses, PASS report
+
+* `comms.dl.atm` / `ul.atm` = `gs.rf.atm_loss` (zenith) x slant factor of a layer of
+  `gs.rf.atm_height`: (sqrt((R+h)^2 - (R cos el)^2) - R sin el) / h (`atm_slant`).
+* `scint` = `iono.scint_margin` (zenith) x `iono.mapping_function(el, shell_height)` ^
+  `iono.scint_exp`. Both use max(el, 0).
+* PASS report: while in view one row per comms step (`PASS_COLS`: met, el, margin,
+  ul_margin, sf, snr, pol_angle, pol_geom, faraday, pol_loss, branch, pass packet counts,
+  per_model, throughput, point_loss, dipole_gain, atm, scint, link_up; angles in deg);
+  at LOS the pass summary + rows go to `pass_log` (last `PASS_KEEP` = 30). `GET
+  /api/passes` (summaries, incl. the pass in progress), `GET /api/passes/{n}` (rows).

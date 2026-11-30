@@ -6,6 +6,7 @@ import { fmtNum } from "../lib/format";
 import { isModified } from "./Inspector";
 import { drawPlot, PALETTE, type PlotOpts, type Shade, type Trace } from "../lib/plot";
 import type { Level } from "../lib/alarms";
+import { SweepResults, SweepSide, useSweeps } from "./SweepPanel";
 
 interface RunInfo { id: string; name: string; created_utc: string; duration_s: number; att_model: string; n_overrides: number; head: Record<string, number | null> }
 interface Metric { key: string; label: string; value: number | null; unit: string; group: string }
@@ -55,10 +56,35 @@ export default function ResearchPage() {
   }, [aId, bId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const A = aId ? docs[aId] : undefined, B = bId ? docs[bId] : undefined;
+  const [tab, setTab] = useState<"runs" | "sweeps">("runs");      // phase 25
+  const sw = useSweeps();
+  const tabs = (
+    <div className="rtabs">
+      <button className={"chip" + (tab === "runs" ? " on" : "")} onClick={() => setTab("runs")}>LONG RUNS</button>
+      <button className={"chip" + (tab === "sweeps" ? " on" : "")} onClick={() => setTab("sweeps")}>SWEEPS{sw.status.state === "running" ? " ●" : ""}</button>
+    </div>
+  );
+  if (tab === "sweeps") return (
+    <div className="rpage">
+      <div className="rpage-side">
+        <div className="panel-title">RESEARCH · PARAMETER SWEEPS</div>
+        {tabs}
+        <SweepSide status={sw.status} sweeps={sw.sweeps} sel={sw.sel} onSel={sw.setSel} onRefresh={sw.refresh} onErr={setErr} />
+        {err && <div className="pp-msg" style={{ padding: "0 10px" }}>{err}</div>}
+        <div className="pp-block">
+          <button className="btn wide" onClick={() => setUi({ page: "live" })}>← BACK TO LIVE VIEW</button>
+        </div>
+      </div>
+      <div className="rpage-main">
+        {sw.doc ? <SweepResults doc={sw.doc} /> : <div className="empty">Set up a sweep on the left, or pick a stored one.</div>}
+      </div>
+    </div>
+  );
   return (
     <div className="rpage">
       <div className="rpage-side">
         <div className="panel-title">RESEARCH · LONG RUNS</div>
+        {tabs}
         <NewRun status={status} onErr={setErr} />
         {err && <div className="pp-msg" style={{ padding: "0 10px" }}>{err}</div>}
         <div className="pp-block">
@@ -109,6 +135,17 @@ function NewRun({ status, onErr }: { status: Status; onErr: (e: string | null) =
   const [dur, setDur] = useState("2");
   const [unit, setUnit] = useState<"orbits" | "hours" | "days">("orbits");
   const [att, setAtt] = useState(String(store.params.get("att.model")?.value ?? "ideal"));
+  // phase 12: optionally put the orbit at a chosen beta angle (at the mission epoch) for this run
+  const [orb, setOrb] = useState<"current" | "beta">("current");
+  const [beta, setBeta] = useState("30");
+  const [side, setSide] = useState<"day" | "night">("day");
+  const [prev, setPrev] = useState<{ ok: boolean; ltan_h?: number; error?: string } | null>(null);
+  useEffect(() => {
+    if (orb !== "beta" || !isFinite(Number(beta))) { setPrev(null); return; }
+    const t = setTimeout(() => rest<{ ok: boolean; ltan_h?: number; error?: string }>("GET", `/api/research/beta?beta_deg=${Number(beta)}&side=${side}`)
+      .then(setPrev).catch(() => setPrev(null)), 250);
+    return () => clearTimeout(t);
+  }, [orb, beta, side]);
   const nMod = [...store.params.values()].filter(isModified).length;
   const period = (store.channels.has("orbit.period") && store.state ? store.state.v[store.channels.get("orbit.period")!.offset] : 5700) as number;
   const sec = (Number(dur) || 0) * (unit === "orbits" ? period : unit === "hours" ? 3600 : 86400);
@@ -116,7 +153,8 @@ function NewRun({ status, onErr }: { status: Status; onErr: (e: string | null) =
   const start = async () => {
     onErr(null);
     try {
-      await rest("POST", "/api/research/start", { name: name.trim() || `${att} ${dur} ${unit}`, duration_s: Math.round(sec), att_model: att });
+      const bt = orb === "beta" ? { beta_deg: Number(beta), beta_side: side } : {};
+      await rest("POST", "/api/research/start", { name: name.trim() || `${att} ${dur} ${unit}${orb === "beta" ? ` β${beta}` : ""}`, duration_s: Math.round(sec), att_model: att, ...bt });
     } catch (e) { onErr(String((e as Error).message)); }
   };
   return (
@@ -132,11 +170,25 @@ function NewRun({ status, onErr }: { status: Status; onErr: (e: string | null) =
           <option value="ideal">ideal attitude</option><option value="dynamic">dynamic attitude</option>
         </select>
       </div>
+      <div className="pp-row" title="Orbit for this run: as currently set, or moved (LTAN) so the beta angle at the mission epoch is the value given">
+        <select className="vt-select" value={orb} onChange={(e) => setOrb(e.target.value as typeof orb)}>
+          <option value="current">orbit as set</option><option value="beta">orbit at beta angle</option>
+        </select>
+        {orb === "beta" && <>
+          <input className="pinput" style={{ width: 56, flex: "none" }} value={beta} onChange={(e) => setBeta(e.target.value)} /> °
+          <select className="vt-select" style={{ minWidth: 0, flex: 1 }} value={side} onChange={(e) => setSide(e.target.value as typeof side)} title="Two nodes give the same beta: day side (LTAN 6-18 h) or night side">
+            <option value="day">day side</option><option value="night">night side</option>
+          </select>
+        </>}
+      </div>
+      {orb === "beta" && prev && (
+        <div className={"mono rsmall " + (prev.ok ? "" : "lv-red")}>{prev.ok ? `→ LTAN ${prev.ltan_h!.toFixed(2)} h at the epoch` : prev.error}</div>
+      )}
       <div className="dim pp-help" style={{ marginTop: 6 }}>
-        Beta angle now {(tm1("env.beta") * 180 / Math.PI).toFixed(1)}° (set the orbit in the start menu).
+        Beta angle now {(tm1("env.beta") * 180 / Math.PI).toFixed(1)}°{orb === "beta" ? `; this run starts at ${beta}°` : " (set the orbit in the start menu or choose a beta here)"}.
         = {durText(sec)} simulated, from MET 0 with the <b>current parameter set</b> ({nMod} modified vs default). Runs in a separate process; the live view keeps running.
       </div>
-      {!running && <button className="btn wide accent" disabled={sec < 60} onClick={start}>▶ START RUN</button>}
+      {!running && <button className="btn wide accent" disabled={sec < 60 || (orb === "beta" && prev !== null && !prev.ok)} onClick={start}>▶ START RUN</button>}
       {running && (
         <div className="rprog">
           <div className="rprog-bar"><span style={{ width: `${(status.progress ?? 0) * 100}%` }} /></div>
@@ -208,6 +260,7 @@ function Results({ A, B }: { A: RunDoc; B?: RunDoc }) {
   const power: Trace[] = [
     ...both("gen_mW", "generation", PALETTE[2]), ...both("cons_mW", "consumption", PALETTE[4]), ...both("net_mW", "battery net", PALETTE[0]),
     ...both("soc_pct", "SOC", PALETTE[1], { limits: socLim }),
+    ...(A.series.curtailed_mW ? both("curtailed_mW", "curtailed", PALETTE[6 % PALETTE.length]) : []),
   ];
   const temps: Trace[] = nodes.flatMap((n, k) => both(`t_${n}_C`, NODE_LABEL[n] ?? n, PALETTE[k % PALETTE.length], { limits: lim(`t_${n}_C`) }));
   const link: Trace[] = [{ label: "margin in view", color: PALETTE[0], unit: "dB", x: xA, y: marginMasked(A), n: xA.length, limits: mLim }];
@@ -219,7 +272,10 @@ function Results({ A, B }: { A: RunDoc; B?: RunDoc }) {
   };
   link.push(...perPass(A, false));
   if (B) link.push(...perPass(B, true));
-  const adcs: Trace[] = [...both("point_err_deg", "pointing error", PALETTE[3]), ...both("rate_deg_s", "body rate", PALETTE[5])];
+  const adcs: Trace[] = [...both("point_err_deg", "pointing error", PALETTE[3]), ...both("rate_deg_s", "body rate", PALETTE[5]),
+    ...(A.series.est_err_deg ? both("est_err_deg", "knowledge error", PALETTE[0]) : [])];
+  const mv = (k: string) => A.summary.find((m) => m.key === k)?.value;
+  const wh = (x: number | null | undefined) => (x == null ? "—" : `${fmtNum(x * 1000)} mWh`);
 
   return (
     <div className="results">
@@ -234,6 +290,13 @@ function Results({ A, B }: { A: RunDoc; B?: RunDoc }) {
         <a className="chip" href={`/api/research/runs/${A.id}/summary.csv`}>A summary.csv ⤓</a>
         {B && <a className="chip" href={`/api/research/runs/${B.id}/series.csv`}>B series.csv ⤓</a>}
       </div>
+      {mv("surplus_Wh_orbit") !== undefined && (
+        <div className="rmargin" title="Full orbits only. Excess = MPPT output onto the bus minus the battery-side consumption. Curtailed = cell power not extracted because the battery was full or charging inhibited (at the cells).">
+          POWER MARGIN PER ORBIT · excess <b className={(mv("surplus_Wh_orbit") ?? 0) < 0 ? "neg" : "pos"}>{wh(mv("surplus_Wh_orbit"))}</b> mean,{" "}
+          <b className={(mv("surplus_Wh_orbit_min") ?? 0) < 0 ? "neg" : "pos"}>{wh(mv("surplus_Wh_orbit_min"))}</b> worst orbit · curtailed <b>{wh(mv("curtailed_Wh_orbit"))}</b> mean,{" "}
+          <b>{wh(mv("curtailed_Wh_orbit_max"))}</b> most · beta {fmtNum(mv("beta_min") ?? NaN)}…{fmtNum(mv("beta_max") ?? NaN)}°
+        </div>
+      )}
       <h4 className="rh">POWER AND STATE OF CHARGE</h4>
       <Plot opts={{ ...common, traces: power, showLimits: false }} height={250} />
       <h4 className="rh">NODE TEMPERATURES WITH LIMITS
@@ -247,7 +310,7 @@ function Results({ A, B }: { A: RunDoc; B?: RunDoc }) {
       <Plot opts={{ ...common, traces: temps, showLimits: false }} height={240} />
       <h4 className="rh">LINK MARGIN AND DATA PER PASS</h4>
       <Plot opts={{ ...common, traces: link, showLimits: true }} height={230} />
-      <h4 className="rh">POINTING ERROR AND BODY RATE</h4>
+      <h4 className="rh">POINTING ERROR, BODY RATE AND KNOWLEDGE ERROR</h4>
       <Plot opts={{ ...common, traces: adcs }} height={210} />
       <div className="dim rsmall" style={{ margin: "4px 0 10px" }}>Series are interval means over {A.sample_s} s. Shading: blue = eclipse, green = pass (A).</div>
       <Summary A={A} B={B} />

@@ -44,6 +44,23 @@ def command_defs(params) -> list[dict]:
          "args": [_arg("power", "float", unit="dBm")]},
         {"id": "sf_select", "name": "Set SF selection",
          "args": [_arg("sf_mode", "enum", options=params.meta("radio.sf_mode").options)]},
+    ] + _fault_defs(params)
+
+
+SIM_COMMANDS = ("inject_fault", "clear_fault")    # phase 11: always delivered directly
+
+
+def _fault_defs(params) -> list[dict]:
+    """Phase 11 C: inject / clear fault (sim-side). Fault list = parameters of the
+    ``faults`` entity outside the settings group (modules/faults.py)."""
+    keys = [p.id.split(".", 1)[1] for p in params.all() if p.entity == "faults" and p.group != "fault settings"]
+    if not keys:
+        return []
+    return [
+        {"id": "inject_fault", "name": "Inject fault (sim)",
+         "args": [_arg("fault", "enum", options=keys), _arg("value", "any", default=""),
+                  _arg("duration", "float", unit="s", default=0.0)]},
+        {"id": "clear_fault", "name": "Clear fault (sim)", "args": [_arg("fault", "enum", options=["all"] + keys)]},
     ]
 
 

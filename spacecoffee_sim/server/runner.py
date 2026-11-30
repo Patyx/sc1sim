@@ -144,6 +144,9 @@ class SimRunner:
                 if self.lagging:
                     debt = 0.0           # drop backlog, never spiral
                 if self.skip is not None and clk.met >= self.skip["to_met"] - 1e-9:   # phase 7 skip-to reached
+                    wa = self.skip.get("warp_after")      # phase 15: e.g. 1x after a skip to AOS
+                    if wa:
+                        clk.warp = wa
                     clk.paused, debt, self.skip = self.skip["paused"], 0.0, None
                     sim.events.log("control", f"Skip to MET {clk.met:.0f} s done", source="api")
             # 3. achieved warp over ~1 s
@@ -172,6 +175,7 @@ class SimRunner:
         s["type"] = "schema"
         s["warp_steps"] = self.sim.cfg.server.get("warp_steps", [1, 10, 100, 1000])
         s["model_map"] = self.sim.cfg.model_map
+        s["inspector"] = self.sim.cfg.inspector or {}      # phase 11: Inspector layout (config/inspector.yaml)
         self.schema_msg = s
         self.schema_seq += 1
 
@@ -202,13 +206,23 @@ class SimRunner:
         ts, rs = eph.window(t, t + T, 240)
         tg, rg = eph.window(t - 0.5 * T, t + 1.5 * T, 400)
         gt = ground_track(tg, rg) if tg.size else np.zeros((0, 2))
+        # phase 14: sunlit (1) / Earth's shadow (0) per ground-track point (cylindrical shadow, Sun at t)
+        if tg.size:
+            from ..physics import astro as _astro
+            sx, sy, sz, _ = _astro.sun_eci(t)
+            sv = np.array([sx, sy, sz])
+            d = rg @ sv
+            perp = np.linalg.norm(rg - np.outer(d, sv), axis=1)
+            lit = ~((d < 0) & (perp < _astro.RE))
+        else:
+            lit = np.zeros(0, bool)
         p = sim.params
         self.slow_msg = {
             "type": "slow", "mission_id": sim.mission_id, "t": t,
             # orbit path: ECI positions (m) over the next period
             "orbit_path": {"t": ts.tolist(), "r": np.round(rs, 1).tolist()},
             # ground track: [lat, lon] rad from -0.5 to +1.5 periods
-            "ground_track": {"t": tg.tolist(), "latlon": np.round(gt, 6).tolist()},
+            "ground_track": {"t": tg.tolist(), "latlon": np.round(gt, 6).tolist(), "lit": lit.astype(int).tolist()},
             "passes": eph.upcoming(t, 12),
             "gs": {"lat": p.get("gs.lat"), "lon": p.get("gs.lon"), "alt": p.get("gs.alt"),
                    "min_elev": p.get("gs.min_elev")},

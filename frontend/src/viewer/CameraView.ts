@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { store } from "../lib/store";
 import { BodySky } from "./sky";
+import { liveTileCap } from "./earthTiles";
 import { LinkBeam } from "./linkBeam";
 import { makeLabel } from "./OrbitView";
 import { gsRelBody, pose } from "../lib/pose";
@@ -45,6 +46,11 @@ export class CameraView implements ViewController {
       this.camera.aspect = this.aspect;
       this.camera.updateProjectionMatrix();
     }
+  }
+
+  /** phase 25: tiled Earth */
+  beforeRender(renderer: THREE.WebGLRenderer) {
+    this.sky.earth.updateTiles(this.camera, renderer.getDrawingBufferSize(new THREE.Vector2()).y, liveTileCap());
   }
 
   update(dtWall = 0) {

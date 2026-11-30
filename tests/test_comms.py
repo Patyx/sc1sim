@@ -10,7 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from spacecoffee_sim.core.sim import Simulation  # noqa: E402
 from spacecoffee_sim.physics.link import (dipole_gain_dbi, fspl_db, lora_bitrate,  # noqa: E402
-                                          noise_floor_dbm, pointing_loss_db, slew_axis)
+                                          noise_floor_dbm, pointing_loss_db, slew_axis,
+                                          loss_temp, nf_to_temp, pol_loss_angle_db, rx_noise)
+from spacecoffee_sim.physics.iono import TECU, faraday_angle, mapping_function, vtec_tecu  # noqa: E402
+from spacecoffee_sim.physics.lora import (DATA_BYTES_PER_PACKET, airtime, ldro_needed,  # noqa: E402
+                                          packet_airtime, per_from_margin)
+from spacecoffee_sim.modules.comms import DataQueue, atm_slant  # noqa: E402
 
 RESULTS: dict[str, str] = {}
 F = 435e6
@@ -86,23 +91,144 @@ def test_gliwice_pass():
     sim = Simulation()
     c = sim.module("comms")
     tm = sim.tm
-    checked = False
+    P = sim.params.get
+    checked = 0
     while c.last_pass is None and sim.clock.met < 30 * 3600:
         sim.run_ticks(10)
-        if not checked and tm.get("gs.el") > math.radians(15):
-            # assemble the downlink budget by hand from the published terms
-            pr = (30 - 0.5 + tm.get("comms.ant_gain") - fspl_db(tm.get("gs.range"), F) - 0.5
-                  - tm.get("comms.pol_loss") - tm.get("comms.point_loss") + 12 - 2)
+        if tm.get("gs.el") > math.radians(15) and checked < 5:
+            # phase 11: assemble the downlink budget by hand from parameters and live terms
+            el = tm.get("gs.el")            # phase 12: atmosphere and scintillation scale with elevation
+            atm = P("gs.rf.atm_loss") * atm_slant(el, P("gs.rf.atm_height"), 6378137.0)
+            sci = P("iono.scint_margin") * mapping_function(el, P("iono.shell_height"), 6378137.0) ** P("iono.scint_exp")
+            path = fspl_db(tm.get("gs.range"), F) + atm + P("iono.absorption") + sci
+            pr = (P("radio.tx_power") - P("radio.cable_loss") + tm.get("comms.ant_gain") - tm.get("comms.pol_loss") - path
+                  + P("gs.antenna_gain") - tm.get("comms.point_loss") - P("gs.rf.feed_loss"))
             assert abs(pr - tm.get("comms.dl_prx")) < 1e-6
-            checked = True
+            # the waterfall terms add up to the margin, both directions
+            for d in ("dl", "ul"):
+                g = lambda k: tm.get(f"comms.{d}.{k}")  # noqa: E731
+                chain = (g("tx_power") - g("tx_feed") + g("tx_gain") - g("tx_point") - g("pol") - g("fspl") - g("atm")
+                         - g("iono") - g("scint") + g("rx_gain") - g("rx_point") - g("rx_feed"))
+                assert abs(chain - g("prx")) < 1e-9
+                assert abs(g("prx") - g("noise") - g("snr_req") - g("impl") - g("margin")) < 1e-9
+            assert abs(tm.get("comms.dl.margin") - tm.get("comms.margin")) < 1e-12
+            checked += 1
     d = c.last_pass
     assert d is not None and checked
     fr = d["fast_sf_time"] / max(d["link_up"], 1)
     RESULTS["pass"] = (f"max el {math.degrees(d['max_el']):.1f} deg, link up {d['link_up']:.0f}/{d['duration']:.0f} s, "
-                       f"SF7 {fr * 100:.0f} %, capacity {d['capacity_kB']:.0f} kB, best margin {d['best_margin']:.1f} dB")
-    # bounds: all at SF10 (977*0.6/8 = 73 B/s) .. all at SF7 (410 B/s) over the link-up time
+                       f"SF7 {fr * 100:.0f} %, capacity {d['capacity_kB']:.0f} kB, best margin {d['best_margin']:.1f} dB, "
+                       f"packets {d['packets_sent']} sent / {d['packets_lost']} lost, max Faraday {math.degrees(d['max_faraday']):.0f} deg")
+    # bounds (packets, no losses): all at SF10 (251 B per 2.296 s x 80 % = 87.5 B/s) .. all at SF7 (502.7 B/s)
     assert d["link_up"] > 0.5 * d["duration"]
-    assert 0.073 * d["link_up"] <= d["capacity_kB"] <= 0.411 * d["link_up"]
+    assert 0.0874 * d["link_up"] <= d["capacity_kB"] <= 0.503 * d["link_up"]
+    assert d["packets_sent"] > 0 and d["downlinked_kB"] <= d["capacity_kB"] + 0.3
+
+
+# ---------------------------------------------------------------- phase 11 hand checks
+def test_faraday_hand():
+    # Omega = 2.36e4 * B_par * STEC / f^2: 30 uT along the path, 20 TECU, 435 MHz
+    om = faraday_angle(30e-6, 20 * TECU, 435e6)
+    hand = 2.36e4 * 30e-6 * 20e16 / 435e6 ** 2          # 0.7483 rad
+    RESULTS["faraday"] = f"{om:.4f} rad = {math.degrees(om):.2f} deg for 30 uT, 20 TECU at 435 MHz (hand 0.7483 rad, 42.87 deg)"
+    assert abs(om - 0.7483) < 5e-4 and abs(om - hand) < 1e-12
+    # 145 MHz sees (435/145)^2 = 9x the rotation
+    assert abs(faraday_angle(30e-6, 20 * TECU, 145e6) / om - 9.0) < 1e-9
+
+
+def test_iono_shape():
+    lat = math.radians(49.0)
+    kw = dict(day_peak=30.0, night=5.0, peak_hour=14.0, day_width_h=14.0, solar=1.0)
+    assert abs(vtec_tecu(14.0, lat, lat, **kw) - 30.0) < 1e-12          # peak over the ground station
+    assert abs(vtec_tecu(2.0, lat, lat, **kw) - 5.0) < 1e-12            # night floor
+    assert abs(vtec_tecu(14.0 + 3.5, lat, lat, **kw) - (5 + 25 * math.cos(math.pi / 4))) < 1e-9
+    assert abs(mapping_function(math.pi / 2, 350e3, 6378137.0) - 1.0) < 1e-12
+    m5 = mapping_function(math.radians(5), 350e3, 6378137.0)
+    RESULTS["iono"] = f"VTEC peak 30 / night 5 TECU; mapping at 5 deg elevation {m5:.2f}"
+    assert 2.5 < m5 < 3.2
+
+
+def test_friis_cable_before_lna():
+    # 290 K antenna, 2 dB coax, LNA NF 2 dB / 20 dB gain, receiver NF 6 dB, 125 kHz
+    t_lna, t_rx, L = nf_to_temp(2.0), nf_to_temp(6.0), 10 ** 0.2
+    # coax BEFORE the LNA (LNA in the shack): referenced at the LNA input
+    t_sys, n, nf_sys = rx_noise(290.0, 2.0, [(20.0, t_lna), (0.0, t_rx)], 125e3)
+    hand_t = 290.0 / L + (1 - 1 / L) * 290.0 + t_lna + t_rx / 100.0
+    hand_nf = 10 * math.log10(1 + ((L - 1) * 290.0 + L * (t_lna + t_rx / 100.0)) / 290.0)
+    # LNA at the antenna, coax after it
+    t2, n2, nf2 = rx_noise(290.0, 0.0, [(20.0, t_lna), (-2.0, loss_temp(2.0)), (0.0, t_rx)], 125e3)
+    RESULTS["friis"] = (f"coax before LNA: NF_sys {nf_sys:.2f} dB (hand {hand_nf:.2f}; ~ 2 dB cable + 2 dB LNA), "
+                        f"T_sys {t_sys:.0f} K; LNA at the antenna: NF_sys {nf2:.2f} dB")
+    assert abs(t_sys - hand_t) < 1e-9 and abs(nf_sys - hand_nf) < 1e-9
+    assert 4.0 < nf_sys < 4.2 and 2.0 < nf2 < 2.15
+    # same physical chain, same SNR whichever reference point: signal also loses 2 dB before the LNA
+    snr_shack = -100.0 - 2.0 - n
+    snr_mast = -100.0 - n2
+    assert snr_mast - snr_shack > 1.9          # ~ the 2 dB the coax costs before the LNA
+    # 290 K antenna, lossless, plain receiver: old kTB + NF form
+    _, n3, _ = rx_noise(290.0, 0.0, [(0.0, nf_to_temp(6.0))], 125e3)
+    assert abs(n3 - noise_floor_dbm(125e3, 6.0)) < 1e-9
+
+
+def test_dual_linear_diversity():
+    # selection diversity: the better of H and V is never worse than either single branch, <= 3 dB
+    worst = 0.0
+    for k in range(0, 360):
+        psi = math.radians(k)
+        lh, lv = pol_loss_angle_db(psi, 20.0), pol_loss_angle_db(psi - math.pi / 2, 20.0)
+        sel = min(lh, lv)
+        assert sel <= lh + 1e-12 and sel <= lv + 1e-12
+        worst = max(worst, sel)
+    assert abs(worst - 10 * math.log10(2) + 10 * math.log10(1 + 0.01)) < 1e-6   # 45 deg: half power + iso leak
+    # packets: two receivers, either may decode -> P_ok >= the better single branch
+    for mh in (-3.0, -1.0, 0.0, 1.0, 3.0):
+        for mv in (-3.0, 0.0, 2.0):
+            ph, pv = per_from_margin(mh, 1.5), per_from_margin(mv, 1.5)
+            assert 1 - ph * pv >= max(1 - ph, 1 - pv) - 1e-12
+    # live: in dual mode the received power is the stronger branch
+    sim = Simulation()
+    sim.set_param("gs.rf.pol_rx", "dual_linear")
+    tm = sim.tm
+    n = 0
+    while sim.clock.met < 30 * 3600 and n < 50:
+        sim.run_ticks(10)
+        if tm.get("gs.in_view") > 0.5:
+            h, v_ = tm.get("comms.dl.prx_h"), tm.get("comms.dl.prx_v")
+            assert abs(tm.get("comms.dl.prx") - max(h, v_)) < 1e-9
+            assert tm.get("comms.pol_loss") <= 10 * math.log10(2) + 1e-6
+            n += 1
+    RESULTS["diversity"] = f"worst selected loss {worst:.2f} dB (45 deg); {n} live samples, dual prx = max(H, V)"
+    assert n == 50
+
+
+def test_packet_airtime():
+    # Semtech formula: 10-byte payload, BW 125 kHz, CR 4/5, 8-symbol preamble, explicit header, CRC
+    a7, a10 = airtime(7, 125e3, 1, 10), airtime(10, 125e3, 1, 10)
+    # full 255-byte frames as used for the downlink
+    f7, f10 = airtime(7, 125e3, 1, 255), airtime(10, 125e3, 1, 255)
+    RESULTS["airtime"] = (f"10 B: SF7 {a7 * 1e3:.3f} ms (hand 41.216), SF10 {a10 * 1e3:.3f} ms (hand 288.768); "
+                          f"255 B: SF7 {f7 * 1e3:.3f} ms (hand 399.616), SF10 {f10 * 1e3:.3f} ms (hand 2295.808)")
+    assert abs(a7 - 0.041216) < 1e-9 and abs(a10 - 0.288768) < 1e-9
+    assert abs(f7 - 0.399616) < 1e-9 and abs(f10 - 2.295808) < 1e-9
+    # SF12 at 125 kHz needs low-data-rate optimisation (32.8 ms symbols)
+    assert ldro_needed(12, 125e3) and not ldro_needed(10, 125e3)
+    assert packet_airtime(10, 125e3, 1, DATA_BYTES_PER_PACKET) == f10
+
+
+def test_retransmit_queue():
+    q = DataQueue()
+    q.add("log", 1.0)                       # 1000 B -> 4 fragments (251, 251, 251, 247)
+    it = q.items[0]
+    order, delivered = [], 0.0
+    while q.items:
+        nf = q.next_fragment()
+        assert nf is not None
+        _, i = nf
+        ok = not (i == 1 and 1 not in order)   # fragment 1 is lost the first time only
+        order.append(i)
+        delivered += q.result(it, i, ok)
+    assert order == [0, 1, 2, 3, 1]          # lost fragment re-sent after the rest of the item
+    assert abs(delivered - 1.0) < 1e-12 and q.completed[0][0] == "log-001" and q.total == 0.0
 
 
 if __name__ == "__main__":

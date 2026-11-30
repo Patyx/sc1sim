@@ -22,7 +22,7 @@ entities:
       com: {value: [0, 0, 0], unit: mm, min: -20, max: 20, desc: "Centre of mass in body frame (origin = cube centre)"}
       inertia_stowed: {value: [1.2604e-4, 0, 0, 0, 1.2604e-4, 0, 0, 0, 1.2604e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings stowed, row-major 3x3 (uniform cube m*s^2/6)"}
       inertia_deployed: {value: [1.633e-4, 0, 0, 0, 1.474e-4, 0, 0, 0, 1.847e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings deployed, row-major 3x3 (two 10 g wings moved as point masses)"} # ASSUMED
-      deploy_timer: {value: 30, unit: min, min: 0, max: 120, group: deploy, desc: "Deployment timer after ejection (antenna, wings)"}
+      deploy_timer: {value: 15, unit: min, min: 0, max: 120, group: deploy, desc: "Deployment timer after ejection (antenna, wings)"}
       deployed: {value: true, group: deploy, desc: "Wings and antenna deployed (a later sequencer will drive this; editable live)"}
       t_init: {value: 20, unit: degC, min: -40, max: 60, group: thermal, desc: "Initial temperature of all nodes at ejection"} # ASSUMED
 
@@ -233,6 +233,16 @@ entities:
       p_sleep_stages: {value: 2, unit: "-", min: 0, max: 3, desc: "Conversion stages"}
       mode: {value: light-sleep, options: [full, reduced, light-sleep], desc: "Computer power state (a later sequencer drives this)"}
       reduced_duty: {value: 10, unit: "%", min: 0, max: 100, desc: "In light sleep: fraction of time spent awake at reduced clock"} # ASSUMED
+      # phase 13: heating resistor on the OBC board
+      heater_mode: {value: "off", options: ["off", thermostat, bleed, both], group: heater, desc: "OBC heating resistor. thermostat: keeps the OBC above heater_setpoint. bleed: burns excess power when the battery is nearly full (SOC >= bleed_soc and surplus >= bleed_surplus). both: either condition"}
+      heater_power: {value: 500, unit: mW, min: 0, max: 2000, group: heater, desc: "Heating resistor power"}
+      heater_stages: {value: 0, unit: "-", min: 0, max: 3, group: heater, desc: "Conversion stages"}
+      heater_setpoint: {value: 0, unit: degC, min: -40, max: 40, group: heater, desc: "Thermostat: on below this OBC temperature"} # ASSUMED
+      heater_hyst: {value: 2, unit: K, min: 0.1, max: 20, group: heater, desc: "Thermostat: off above setpoint + this"} # ASSUMED
+      bleed_soc: {value: 95, unit: "%", min: 50, max: 100, group: heater, desc: "Bleed: needs at least this state of charge"}
+      bleed_soc_hyst: {value: 2, unit: "%", min: 0, max: 20, group: heater, desc: "Bleed: off again below bleed_soc minus this"} # ASSUMED
+      bleed_surplus: {value: 250, unit: mW, min: 0, max: 3000, group: heater, desc: "Bleed: needs at least this power surplus (eps.p_surplus: available MPPT output minus the other loads)"}
+      bleed_surplus_hyst: {value: 100, unit: mW, min: 0, max: 1000, group: heater, desc: "Bleed: off again below bleed_surplus minus this"} # ASSUMED
   eps:
     name: EPS
     kind: subsystem
@@ -322,14 +332,14 @@ entities:
       bw: {value: 125, unit: kHz, min: 7.8, max: 500, desc: "LoRa bandwidth"}
       sf: {value: 10, unit: "-", min: 7, max: 12, desc: "Initial spreading factor"}
       sf_fast: {value: 7, unit: "-", min: 7, max: 12, desc: "Spreading factor when SNR allows"}
-      tx_power: {value: 30, unit: dBm, min: 0, max: 33, desc: "Transmit power"}
+      tx_power: {value: 27, unit: dBm, min: 0, max: 33, desc: "Transmit power"}
       p_tx: {value: 4000, unit: mW, min: 0, max: 8000, group: power, desc: "Load while transmitting at 30 dBm"}
       p_tx_stages: {value: 0, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
       p_rx: {value: 40, unit: mW, min: 0, max: 500, group: power, desc: "Load while receiving"}
       p_rx_stages: {value: 0, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
       p_sleep: {value: 0, unit: mW, min: 0, max: 100, group: power, desc: "Load while asleep"}
       pa_eff: {value: 30, unit: "%", min: 5, max: 80, group: power, desc: "PA efficiency; TX load = p_tx - 1 W/pa_eff + P_rf/pa_eff (anchored at p_tx for 30 dBm)"} # ASSUMED
-      mode: {value: downlink, options: ["off", beacon, downlink], group: ops, desc: "off: sleep; beacon: beacon every period, RX otherwise; downlink: as beacon, plus TX at tx_duty while the link is up and the queue is not empty"}
+      mode: {value: beacon, options: ["off", beacon, downlink], group: ops, desc: "off: sleep; beacon: beacon every period, RX otherwise; downlink: as beacon, plus TX at tx_duty while the link is up and the queue is not empty"}
       beacon_len: {value: 1.0, unit: s, min: 0.05, max: 10, group: ops, desc: "Beacon airtime"} # ASSUMED
       beacon_period: {value: 60, unit: s, min: 5, max: 3600, group: ops, desc: "Beacon period"} # ASSUMED
       tx_duty: {value: 80, unit: "%", min: 0, max: 100, group: ops, desc: "TX fraction of time while downlinking (rest is RX)"} # ASSUMED
@@ -340,17 +350,23 @@ entities:
       sf_hyst: {value: 3, unit: dB, min: 0, max: 20, group: link, desc: "Fall back to sf when the margin at sf_fast drops below sf_up_margin - sf_hyst"} # ASSUMED
       sf_dwell: {value: 30, unit: s, min: 0, max: 600, group: link, desc: "Minimum time between spreading-factor changes"} # ASSUMED
       snr_req: {value: [-7.5, -10, -12.5, -15, -17.5, -20], unit: dB, min: -30, max: 10, group: link, desc: "Demodulation SNR threshold for SF7..SF12 (SX126x typical)"}
-      efficiency: {value: 60, unit: "%", min: 1, max: 100, group: link, desc: "Net / raw bit rate (overhead, half-duplex turnarounds)"} # ASSUMED
+      efficiency: {value: 60, unit: "%", min: 1, max: 100, group: link, desc: "Old bit-rate model only (radio.packet_link off): net / raw bit rate (overhead, half-duplex turnarounds)"} # ASSUMED
       link_dl_only: {value: false, group: link, desc: "Link up needs only a positive downlink margin (else both directions)"}
       nf: {value: 6, unit: dB, min: 0, max: 20, group: link, desc: "Receiver noise figure (SX126x)"} # ASSUMED
       ext_noise: {value: 3, unit: dB, min: -10, max: 40, group: link, desc: "External noise seen by the dipole, dB above kT0B (Earth ~290 K + uplink interference)"} # ASSUMED
-      cable_loss: {value: 0.5, unit: dB, min: 0, max: 10, group: link, desc: "Feed, matching and misc losses"} # ASSUMED
-      q_log_kb: {value: 2, unit: kB, min: 0.01, max: 1000, group: queue, desc: "Size of a log item"} # ASSUMED
-      q_thumb_kb: {value: 15, unit: kB, min: 0.01, max: 1000, group: queue, desc: "Size of a thumbnail"} # ASSUMED
-      q_hq_kb: {value: 300, unit: kB, min: 1, max: 10000, group: queue, desc: "Size of a high-quality image"} # ASSUMED
-      q_init_log: {value: 1, unit: "-", min: 0, max: 100, group: queue, desc: "Logs queued at mission start"} # ASSUMED
-      q_init_thumb: {value: 2, unit: "-", min: 0, max: 100, group: queue, desc: "Thumbnails queued at mission start"} # ASSUMED
-      q_init_hq: {value: 1, unit: "-", min: 0, max: 100, group: queue, desc: "HQ images queued at mission start"} # ASSUMED
+      cable_loss: {value: 0.5, unit: dB, min: 0, max: 10, group: link, desc: "Feed, matching and misc losses between the dipole and the radio (both ways; on receive it sits before the receiver, so it also raises the noise temperature)"} # ASSUMED
+      # phase 11: packet-level link and receiver implementation loss
+      packet_link: {value: true, group: link, desc: "Packet-level downlink: packets back to back at tx_duty, link evaluated every link_sample inside each packet, lost packets re-sent. Off: old bit-rate model (raw rate x efficiency)"}
+      impl_loss: {value: 1, unit: dB, min: 0, max: 10, group: link, desc: "Satellite receiver implementation loss: subtracted from the uplink margin (demodulator, synchronisation, Doppler)"} # ASSUMED
+      per_width_db: {value: 1.5, unit: dB, min: 0.1, max: 10, group: link, desc: "Packet error rate curve: PER falls from 90 % to 10 % over this margin range, centred on 0 dB margin (applied to the worst margin seen during a packet)"} # ASSUMED
+      link_sample: {value: 0.1, unit: s, min: 0.05, max: 1, group: link, desc: "Packet model: time between link evaluations inside a packet (attitude, dipole pattern and polarization at each sample)"} # ASSUMED
+      drop_burst: {value: 3, unit: "-", min: 1, max: 1000, group: link, desc: "LOG: report a drop burst once this many packets in a row were lost"} # ASSUMED
+      q_log_kb: {value: 10, unit: kB, min: 0.01, max: 1000, group: queue, desc: "Size of a log item"} # ASSUMED
+      q_thumb_kb: {value: 5, unit: kB, min: 0.01, max: 1000, group: queue, desc: "Size of a thumbnail"} # ASSUMED
+      q_hq_kb: {value: 80, unit: kB, min: 1, max: 10000, group: queue, desc: "Size of a high-quality image"} # ASSUMED
+      q_init_log: {value: 0, unit: "-", min: 0, max: 100, group: queue, desc: "Logs queued at mission start"} # ASSUMED
+      q_init_thumb: {value: 0, unit: "-", min: 0, max: 100, group: queue, desc: "Thumbnails queued at mission start"} # ASSUMED
+      q_init_hq: {value: 0, unit: "-", min: 0, max: 100, group: queue, desc: "HQ images queued at mission start"} # ASSUMED
       q_log_period: {value: 90, unit: min, min: 0, max: 1440, group: queue, desc: "A log item is queued every period (0 = never)"} # ASSUMED
   camera:
     name: Camera
@@ -360,7 +376,7 @@ entities:
     desc: IMX462 sensor, 6 mm lens, boresight +Z.
     params:
       focal_length: {value: 6, unit: mm, min: 1, max: 50, desc: "Lens focal length"}
-      fov_h: {value: 50, unit: deg, min: 5, max: 120, desc: "Horizontal field of view"}
+      fov_h: {value: 110, unit: deg, min: 5, max: 120, desc: "Horizontal field of view"}
       p_capture: {value: 500, unit: mW, min: 0, max: 3000, group: power, desc: "Load while capturing"}
       p_capture_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
       t_capture_small: {value: 1, unit: s, min: 0.1, max: 60, group: imaging, desc: "Capture time, small image (camera at p_capture)"} # ASSUMED
@@ -368,14 +384,33 @@ entities:
       t_capture_large: {value: 1, unit: s, min: 0.1, max: 60, group: imaging, desc: "Capture time, large image (camera at p_capture)"} # ASSUMED
       t_compress_large: {value: 20, unit: s, min: 0, max: 600, group: imaging, desc: "Compression time after capture, large image (OBC at full power)"} # ASSUMED
       capture_duty: {value: 0, unit: "%", min: 0, max: 100, group: power, desc: "Fraction of time capturing (100 = continuous; a later sequencer drives this)"}
+      # phase 12: camera check at capture (physics/camera.py): exposure and smear, cheaply
+      pixel_pitch: {value: 2.9, unit: um, min: 0.5, max: 20, group: sensor, desc: "Pixel pitch (IMX462: 2.9 um)"}
+      res_h: {value: 1920, unit: "-", min: 16, max: 10000, group: sensor, desc: "Horizontal resolution, px (IMX462: 1920)"}
+      res_v: {value: 1080, unit: "-", min: 16, max: 10000, group: sensor, desc: "Vertical resolution, px (IMX462: 1080)"}
+      f_number: {value: 1.8, unit: "-", min: 0.8, max: 22, group: sensor, desc: "Lens f-number"} # ASSUMED
+      exposure_mode: {value: auto, options: [auto, manual], group: exposure, desc: "auto: base ISO, shutter up to ae_shutter_max, then ISO up to iso_max, then a longer shutter up to shutter_max. manual: iso and shutter as set"}
+      iso: {value: 100, unit: "-", min: 10, max: 100000, group: exposure, desc: "Manual exposure: ISO-equivalent gain"}
+      shutter: {value: 1, unit: ms, min: 0.001, max: 1000, group: exposure, desc: "Manual exposure: shutter (exposure) time"}
+      iso_min: {value: 100, unit: "-", min: 10, max: 100000, group: exposure, desc: "Auto exposure: base ISO-equivalent (no extra gain)"} # ASSUMED
+      iso_max: {value: 6400, unit: "-", min: 10, max: 1000000, group: exposure, desc: "Auto exposure: highest ISO-equivalent gain it will use"} # ASSUMED
+      ae_shutter_max: {value: 2, unit: ms, min: 0.01, max: 1000, group: exposure, desc: "Auto exposure: longest shutter before it raises the gain (keeps smear down)"} # ASSUMED
+      shutter_min: {value: 0.02, unit: ms, min: 0.001, max: 10, group: exposure, desc: "Shortest shutter the sensor can do (about one line time)"} # ASSUMED
+      shutter_max: {value: 100, unit: ms, min: 0.01, max: 10000, group: exposure, desc: "Auto exposure: longest shutter at iso_max (dark scenes)"} # ASSUMED
+      scene_albedo: {value: 0.3, unit: "-", min: 0, max: 1, group: scene, desc: "Ground reflectance seen by the camera (clouds ~0.6-0.8, ocean ~0.06)"} # ASSUMED
+      sun_illuminance: {value: 100000, unit: lx, min: 1000, max: 140000, group: scene, desc: "Sunlight on the ground with the Sun at zenith (x sin of the Sun elevation)"} # ASSUMED
+      night_luminance: {value: 0.001, unit: cd/m^2, min: 0, max: 10, group: scene, desc: "Scene luminance at night (Sun below the target's horizon): airglow / moonless sky"} # ASSUMED
+      under_exposure: {value: 0.25, unit: "-", min: 0, max: 1, group: check, desc: "Flag 'underexposed' below this fraction of a correct exposure (1)"} # ASSUMED
+      over_exposure: {value: 4, unit: "-", min: 1, max: 100, group: check, desc: "Flag 'overexposed' above this multiple of a correct exposure"} # ASSUMED
+      smear_max: {value: 1, unit: px, min: 0, max: 100, group: check, desc: "Flag 'smear' when the image moves more than this during the exposure"} # ASSUMED
   adcs:
     name: ADCS
     kind: subsystem
     parent: subsystems
     group: adcs
     params:
-      mode: {value: level_hold, options: ["off", detumble, level_hold, prograde, retrograde, manual], group: control, desc: "Attitude mode. off: ADCS unpowered, free tumble. detumble: B-dot rate damping. level_hold: antenna X level (on the orbit normal), camera Z+ level_pitch from nadir towards the velocity side. prograde: X level, Z+ along the velocity (thrust forward). retrograde: X level, Z+ against the velocity (thrust backward). manual: torquers set by manual_x/y/z only"}
-      detumble_next: {value: level_hold, options: [level_hold, stay], group: control, desc: "After detumble completes: switch to level_hold, or stay in detumble"} # ASSUMED
+      mode: {value: level_hold, options: ["off", detumble, level_hold, prograde, retrograde, manual, field_point, cartwheel, sun_spin, auto], group: control, desc: "Attitude mode. auto: changes through the orbit (pass: antenna matched to the ground station Yagi; thrust: +Z within auto_thrust_cone of prograde when auto_thrust is on; cruise: antenna level, camera down with the horizon at the edge of the view, heading free). off: ADCS unpowered, free tumble. detumble: B-dot rate damping. level_hold: antenna X level (on the orbit normal), camera Z+ level_pitch from nadir towards the velocity side. prograde: X level, Z+ along the velocity (thrust forward). retrograde: X level, Z+ against the velocity (thrust backward). manual: torquers set by manual_x/y/z only. field_point: camera Z+ along the magnetic field line (fp_direction), roll free; over Poland that is ~24 deg from nadir. cartwheel: body Y on the orbit normal, spinning at cw_rate so the camera sweeps through nadir every turn. sun_spin: Z with ss_face toward the Sun, spinning at ss_rate (charging / safe)"}
+      detumble_next: {value: level_hold, options: [level_hold, field_point, cartwheel, sun_spin, auto, stay], group: control, desc: "After detumble completes: switch to this mode, or stay in detumble"} # ASSUMED
       p_sensors: {value: 5, unit: mW, min: 0, max: 200, group: power, desc: "Sensor load"} # ASSUMED
       p_sensors_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"} # ASSUMED
       mtq_power: {value: 200, unit: mW, min: 0, max: 1000, group: power, desc: "Magnetorquer full drive, per axis"}
@@ -411,7 +446,7 @@ entities:
       sas_tau: {value: 4, unit: s, min: 1, max: 60, group: "ADCS tuning", desc: "SAS (manual rate and classic hold): time constant of the rate loop. Each 1 s step corrects about 80 %/sas_tau of the rate error. Smaller = stiffer and faster, too small = jumps back and forth; larger = softer"} # ASSUMED
       sas_deadband: {value: 0.01, unit: deg/s, min: 0, max: 1, group: "ADCS tuning", desc: "SAS: rate errors (across the field) below this are ignored, so it stops pushing when nearly still"} # ASSUMED
       hold_gain: {value: 0.02, unit: 1/s, min: 0.001, max: 0.5, group: "ADCS tuning", desc: "Classic hold: commanded correction rate per unit of attitude error (0.02: 25 deg error -> 0.5 deg/s, capped at slew_rate). Higher = snappier pointing, more torquer use"} # ASSUMED
-      controller: {value: classic, options: [classic, field_aware], group: "ADCS tuning", desc: "Controller for detumble and the hold modes. classic: damp / two-rotation slew / soft PD. field_aware: acts only across the field (where torque exists), never commands rotation about the field line, waits for the field to turn"}
+      controller: {value: classic, options: [classic, field_aware, soft, predictive], group: "ADCS tuning", desc: "Controller for the hold modes (level_hold, prograde, retrograde). predictive (experimental): time-varying LQR planned on the predicted field along the next orbit (points in advance), with integral action; beyond 45 deg error it hands over to the soft law. soft (experimental): low-gain PD + bleed + integral; holds to ~0.1 deg without disturbances, but the modelled aero / residual-dipole torques push it off. classic: damp / two-rotation slew / soft PD. field_aware: acts only across the field (where torque exists), never commands rotation about the field line, waits for the field to turn"}
       deadzone_cone: {value: 20, unit: deg, min: 1, max: 60, group: "ADCS tuning", desc: "Deadzone: a needed rotation axis within this angle of the field line counts as uncontrollable (display, adcs.in_deadzone)"} # ASSUMED
       fa_rate: {value: 1.0, unit: deg/s, min: 0.05, max: 10, group: "ADCS tuning", desc: "Field-aware: maximum commanded correction rate"} # ASSUMED
       fa_gain: {value: 0.1, unit: 1/s, min: 0.001, max: 1, group: "ADCS tuning", desc: "Field-aware: manoeuvre rate per unit of remaining angle (0.1: 10 deg left -> 1 deg/s); higher = snappier, also limited by fa_rate and the braking distance"} # ASSUMED
@@ -421,14 +456,66 @@ entities:
       fa_plan_ratio: {value: 3, unit: "-", min: 1, max: 20, group: "ADCS tuning", desc: "Field-aware: a planned manoeuvre (up to three rotations across the field) runs only when its total turning is at most this multiple of the error. Above it the error lies mostly about the field line, and the controller waits for the field to turn away (no continuous correction, which would drag the error along with the field)"} # ASSUMED
       fa_rate_deadband: {value: 0.005, unit: deg/s, min: 0, max: 1, group: "ADCS tuning", desc: "Field-aware: cross-field rate errors below this are ignored. Keep it small: the command already scales down near zero (fa_band), and a drift at this rate turns straight into attitude error (0.05 deg/s = 3 deg per minute)"} # ASSUMED
       fa_att_deadband: {value: 2, unit: deg, min: 0, max: 30, group: "ADCS tuning", desc: "Field-aware: no correction below this attitude error across the field (avoids chatter)"} # ASSUMED
+      soft_period: {value: 1000, unit: s, min: 100, max: 20000, group: "ADCS tuning", desc: "Soft hold: loop period. Must stay well above a few hundred seconds (the field has to average over the orbit); shorter = stiffer but loses the hold in the polar passes"} # ASSUMED
+      soft_zeta: {value: 1.4, unit: "-", min: 0.1, max: 5, group: "ADCS tuning", desc: "Soft hold: damping ratio"} # ASSUMED
+      soft_ti: {value: 3000, unit: s, min: 0, max: 100000, group: "ADCS tuning", desc: "Soft hold: integral time (learns the constant body torques: aero, residual dipole); 0 = no integral"} # ASSUMED
+      soft_i_max: {value: 0.005, unit: uN*m, min: 0, max: 1, group: "ADCS tuning", desc: "Soft hold: largest torque the integral may ask for, per axis (anti-windup; the modelled disturbances are below 0.01 uN*m)"} # ASSUMED
+      soft_ff: {value: false, group: "ADCS tuning", desc: "Soft hold: cancel the estimated constant body torque (observer, time constant lqr_obs_tau) every step"}
+      level_heading_band: {value: 40, unit: deg, min: 0, max: 180, group: control, desc: "level_hold (classic controller): the camera's heading may float up to this far either side of along-track; antenna level and camera pitch are still held. Freeing the heading removes the rotation the field takes away over the poles. 0 = full 3-axis hold as before"}
+      spin_b_warn: {value: 0.5, unit: deg/s, min: 0.01, max: 10, group: "ADCS tuning", desc: "Spin along the field line: warn (adcs.spin_along_b, LOG) when the body turns faster than this about the field line while turning little across it"} # ASSUMED
+      spin_b_time: {value: 120, unit: s, min: 1, max: 3600, group: "ADCS tuning", desc: "Spin along the field line: how long the condition must last before the warning"} # ASSUMED
+      recover_time: {value: 0, unit: s, min: 0, max: 20000, group: "ADCS tuning", desc: "classic / field_aware: after this long outside the capture cone the soft law takes over until the error is back inside half the cone; 0 = never"} # ASSUMED
+      lqr_step: {value: 10, unit: s, min: 1, max: 60, group: "ADCS tuning", desc: "Predictive hold: time step of the plan (field prediction and gains)"} # ASSUMED
+      lqr_horizon: {value: 8600, unit: s, min: 600, max: 30000, group: "ADCS tuning", desc: "Predictive hold: how far ahead the field is predicted (about 1.5 orbits)"} # ASSUMED
+      lqr_replan: {value: 600, unit: s, min: 10, max: 10000, group: "ADCS tuning", desc: "Predictive hold: re-plan interval (fresh orbit state and field prediction)"} # ASSUMED
+      lqr_att: {value: 1, unit: deg, min: 0.01, max: 90, group: "ADCS tuning", desc: "Predictive hold: attitude error the cost treats as 'one unit' (smaller = holds tighter, uses more dipole)"} # ASSUMED
+      lqr_rate: {value: 0.01, unit: deg/s, min: 0.0001, max: 10, group: "ADCS tuning", desc: "Predictive hold: rate error the cost treats as 'one unit'"} # ASSUMED
+      lqr_dipole: {value: 0.005, unit: A*m^2, min: 0.00001, max: 0.5, group: "ADCS tuning", desc: "Predictive hold: dipole the cost treats as 'one unit' (larger = more aggressive)"} # ASSUMED
+      lqr_ti: {value: 2000, unit: s, min: 0, max: 100000, group: "ADCS tuning", desc: "Predictive hold: integral time on the attitude error (learns constant torques); 0 = no integral"} # ASSUMED
+      lqr_obs_tau: {value: 0, unit: s, min: 0, max: 10000, group: "ADCS tuning", desc: "Predictive hold: time constant of the constant-torque observer (aero, residual dipole); the plan uses the estimate to lean into the drift before the field takes control away; 0 = off (experimental)"} # ASSUMED
+      ax_gain: {value: 0.01, unit: 1/s, min: 0.0005, max: 0.5, group: "ADCS tuning", desc: "field_point / cartwheel / sun_spin: correction rate per unit of axis pointing error (capped at slew_rate)"} # ASSUMED
+      ax_tau: {value: 20, unit: s, min: 2, max: 600, group: "ADCS tuning", desc: "field_point / cartwheel / sun_spin: time constant of the rate loop"} # ASSUMED
+      auto_thrust: {value: false, group: auto, desc: "auto mode: thrust task on. Outside passes, in sunlight and above auto_thrust_soc, hold +Z within auto_thrust_cone of prograde; with vat.manual = auto the thruster then fires (charge cycles start only inside the cone)"}
+      auto_pass_lead: {value: 5, unit: min, min: 0, max: 30, group: auto, desc: "auto mode: start turning to the pass attitude this long before AOS"} # ASSUMED
+      auto_pre_align: {value: 0, unit: min, min: 0, max: 60, group: auto, desc: "auto mode: this long before a pass, the cruise heading (free) is turned so the level antenna already lies along the ground station Yagi's element, so the pass needs less turning; 0 = off"} # ASSUMED
+      auto_gain: {value: 0.01, unit: 1/s, min: 0.0005, max: 0.5, group: auto, desc: "auto mode, cruise and thrust: correction rate per unit of error beyond half the cone (capped at slew_rate)"} # ASSUMED
+      auto_pass_gain: {value: 0.01, unit: 1/s, min: 0.0005, max: 0.5, group: auto, desc: "auto mode, passes: correction rate per unit of error beyond half the cone (a softer pass hold kept the antenna better in tests)"} # ASSUMED
+      auto_pass_cone: {value: 25, unit: deg, min: 1, max: 90, group: auto, desc: "auto mode: pass tolerance (antenna X vs the Yagi element); the torquers only correct beyond half of it"}
+      auto_pass_camera: {value: down, options: [down, free], group: auto, desc: "auto mode, passes: the roll about the antenna axis turns the camera as far down as it goes (down), or is left where it is (free: less turning)"}
+      auto_thrust_cone: {value: 15, unit: deg, min: 1, max: 60, group: auto, desc: "auto mode: thrust tolerance (+Z vs the velocity); also the firing gate when auto_thrust drives the thruster"}
+      auto_thrust_soc: {value: 60, unit: "%", min: 0, max: 100, group: auto, desc: "auto mode: thrust only above this state of charge"} # ASSUMED
+      auto_cruise_cone: {value: 15, unit: deg, min: 1, max: 90, group: auto, desc: "auto mode: cruise tolerance (antenna level, camera tilt)"} # ASSUMED
+      auto_view_half: {value: 55, unit: deg, min: 5, max: 90, group: auto, desc: "auto mode: half of the camera's field of view (110 deg camera): in cruise the camera is tilted so the horizon sits at the edge of the view (from 525 km: 67.5 - 55 = 12.5 deg from nadir)"}
+      auto_upside_ok: {value: true, group: auto, desc: "auto mode: in cruise, accept 'upside down' (camera above the horizon, horizon at the other edge) when the satellite is already that way, instead of turning over; camera-down is used otherwise"}
+      auto_sun_keepout: {value: 10, unit: deg, min: 0, max: 90, group: auto, desc: "auto mode: Sun closer than this to the camera axis counts as 'in the camera'"} # ASSUMED
+      auto_sun_dwell: {value: 60, unit: s, min: 1, max: 3600, group: auto, desc: "auto mode: the Sun may pass through the camera axis; if it stays longer than this, the target turns away (pass / cruise) or thrusting pauses"} # ASSUMED
+      fp_direction: {value: down, options: [down, along, against], group: control, desc: "field_point: camera Z+ along the field line in the sense that looks below the horizon (down; switches when the field line crosses the horizontal, near the magnetic equator), always along B, or always against B"}
+      cw_side: {value: "+normal", options: ["+normal", "-normal"], group: control, desc: "cartwheel: which way body Y points along the orbit normal"}
+      cw_rate: {value: 2, unit: deg/s, min: -10, max: 10, group: control, desc: "cartwheel: spin about Y relative to the orbit frame (the camera passes nadir every 360/cw_rate s)"} # ASSUMED
+      ss_face: {value: "-Z", options: ["-Z", "+Z"], group: control, desc: "sun_spin: face turned to the Sun (-Z keeps the camera out of it)"}
+      ss_rate: {value: 1, unit: deg/s, min: -10, max: 10, group: control, desc: "sun_spin: spin about Z (the major axis with the assumed inertia)"} # ASSUMED
       slew_band: {value: 0.3, unit: deg/s, min: 0.01, max: 10, group: "ADCS tuning", desc: "Slew: full authority until the rate is within this of the planned rate, then proportional"} # ASSUMED
       att_knowledge_err: {value: 1.0, unit: deg, min: 0, max: 30, group: sensors, desc: "Attitude knowledge error, 1-sigma per axis, white per control period (no estimator modelled)"} # ASSUMED
       mag_noise: {value: 0.1, unit: uT, min: 0, max: 10, group: sensors, desc: "Magnetometer white noise, 1-sigma per axis"} # ASSUMED
       gyro_noise: {value: 0.01, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro white noise, 1-sigma per axis"} # ASSUMED
       gyro_bias: {value: 0.02, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro bias, 1-sigma per axis (drawn at mission start)"} # ASSUMED
-      css_axes: {value: "+X,+Y,+Z", type: str, group: sensors, desc: "Normals of the 3 coarse sun sensor photodiodes (comma-separated axes)"} # ASSUMED
+      css_axes: {value: "+X,+Y,+Z", type: str, group: sensors, desc: "Normals of the coarse sun sensor photodiodes: any number (1-12) of comma-separated signed body axes, e.g. +X,-X,+Y,-Y,+Z,-Z (adcs.css lists them in this order)"} # ASSUMED
+      mag_bias: {value: [0, 0, 0], unit: uT, min: -100, max: 100, group: sensors, desc: "Magnetometer hard-iron bias (fixed offset per body axis, not known to the filter)"} # ASSUMED
+      mag_bias_rand: {value: 0, unit: uT, min: 0, max: 50, group: sensors, desc: "Magnetometer random bias, 1-sigma per axis, drawn at mission start (on top of mag_bias)"} # ASSUMED
+      mag_scale: {value: [0, 0, 0], unit: "%", min: -20, max: 20, group: sensors, desc: "Magnetometer scale-factor error per axis (soft iron / gain)"} # ASSUMED
+      mag_misalign: {value: 0, unit: deg, min: 0, max: 20, group: sensors, desc: "Magnetometer misalignment: its axes are rotated by this angle about a fixed random axis (drawn at mission start)"} # ASSUMED
+      mag_res: {value: 0, unit: uT, min: 0, max: 5, group: sensors, desc: "Magnetometer resolution (quantisation step); 0 = continuous"} # ASSUMED
       css_noise: {value: 1, unit: "%", min: 0, max: 20, group: sensors, desc: "Photodiode noise, 1-sigma, fraction of full scale"} # ASSUMED
       css_min: {value: 20, unit: "%", min: 0, max: 100, group: sensors, desc: "CSS estimate valid when sunlit and the photodiode sum exceeds this"} # ASSUMED
+      # phase 11 D: attitude estimator (physics/estimator.py)
+      estimator: {value: truth_noise, options: [truth_noise, estimator], group: estimator, desc: "Attitude knowledge for the controllers. truth_noise: true attitude + att_knowledge_err noise (as before). estimator: MEKF (attitude + gyro bias) propagated on the gyro, always corrected with the magnetometer, plus each sunlit photodiode as an extra check (a single lit one counts); controllers use its attitude and bias-corrected rates"}
+      est_triad_init: {value: true, group: estimator, desc: "Start the estimator from a TRIAD solution (field + Sun) at the first sun fix; off: start from the wrong initial guess and let the filter converge"}
+      est_rate: {value: 5, unit: Hz, min: 1, max: 10, restart: true, group: estimator, desc: "Estimator update rate: gyro propagation every step, magnetometer only in torquer-off windows, sun sensors when lit. The controller stays at 1 Hz. Higher = more CPU (research runs and the ADCS bench slow down; skip and high warp run at 1 Hz anyway)"}
+      est_init_err: {value: 30, unit: deg, min: 0, max: 180, group: estimator, desc: "Error of the initial attitude guess when the estimator starts (random axis)"} # ASSUMED
+      est_mag_sigma: {value: 1, unit: deg, min: 0.01, max: 30, group: estimator, desc: "Magnetometer direction error assumed by the filter (noise + field-model error)"} # ASSUMED
+      est_sun_sigma: {value: 3, unit: deg, min: 0.01, max: 30, group: estimator, desc: "Sun-sensor direction error assumed by the filter"} # ASSUMED
+      est_bias_walk: {value: 0.0001, unit: deg/s, min: 0, max: 0.1, group: estimator, desc: "Gyro bias random walk assumed by the filter, deg/s per square-root second (sets how fast the bias estimate may move)"} # ASSUMED
+      est_css_lit: {value: 5, unit: "%", min: 0, max: 50, group: estimator, desc: "A sun-sensor photodiode counts as lit above this reading. Each lit diode is a filter update; a diode below this that the estimate expects lit corrects it too. TRIAD start needs a full sun vector (two or more lit diodes)"} # ASSUMED
   vat:
     name: Thruster (VAT)
     kind: subsystem
@@ -436,7 +523,8 @@ entities:
     group: propulsion
     desc: Part of the Z- face (soldered to it), centre; thrust along +Z.
     params:
-      manual: {value: auto, options: [auto, "on", "off"], group: ops, desc: "Manual override: auto = sequencer, on = charge and fire continuously at pulse_rate, off = never fire"}
+      manual: {value: auto, options: [auto, prograde, "on", "off"], group: ops, desc: "Manual override: auto = sequencer, prograde = charge and fire continuously but start each charge cycle only while the thrust axis (+Z) is within prograde_cos of the velocity, on = charge and fire continuously at pulse_rate, off = never fire"}
+      prograde_cos: {value: 0.9, unit: "-", min: 0, max: 1, group: ops, desc: "Prograde only: a charge cycle starts only when cos(angle between +Z and the orbital velocity) is at least this (0.9 = within about 26 deg)"}
       diameter: {value: 16, unit: mm, min: 2, max: 40, group: geometry, desc: "Anode/cathode assembly diameter (model only)"}
       length: {value: 8, unit: mm, min: 1, max: 40, group: geometry, desc: "Anode/cathode assembly length (model only)"}
       p_charge: {value: 600, unit: mW, min: 0, max: 3000, group: power, desc: "Load while charging"}
@@ -521,9 +609,8 @@ entities:
       g_radio: {value: 1.0, unit: W/K, min: 0, max: 10, desc: "Radio to the Z+ face (module soldered to it: strong)"} # ASSUMED
       g_camera: {value: 0.1, unit: W/K, min: 0, max: 10, desc: "Camera to frame"} # ASSUMED
       g_vat: {value: 2.0, unit: W/K, min: 0, max: 10, desc: "Thruster to the Z- face (part of it, soldered: strong)"} # ASSUMED
-      rad_internal: {value: true, group: radiation, desc: "Internal radiative exchange between the faces' inner sides and the internal nodes (simple area split, no view factors)"} # ASSUMED
+      rad_internal: {value: true, group: radiation, desc: "Internal radiative exchange between the faces' inner sides and the internal nodes: exact sigma eps (Ti^4 - Tj^4), simple area split, no view factors"} # ASSUMED
       eps_interior: {value: 0.8, unit: "-", min: 0, max: 1, group: radiation, desc: "Emissivity of the interior surfaces (faces' inner sides and internal blocks)"} # ASSUMED
-      rad_t_ref: {value: 293, unit: K, min: 150, max: 400, group: radiation, desc: "Temperature about which internal radiation is linearised (G = 4 sigma eps A T^3)"} # ASSUMED
       rad_areas: {value: [2500, 4600, 600, 1400, 400, 6000], unit: mm^2, min: 0, max: 50000, group: radiation, desc: "Radiating areas of battery, obc, radio, camera, vat, frame: each face's inner area is split in these proportions"} # ASSUMED
       g_stowed: {value: 0.05, unit: W/K, min: 0, max: 10, desc: "Extra wing-to-side-face conductance while stowed (contact + radiation)"} # ASSUMED
       illum_step: {value: 4, unit: deg, min: 1, max: 15, desc: "Sun-direction grid step of the illumination lookup table"}
@@ -582,4 +669,34 @@ entities:
     params:
       storage_kb: {value: 125000, unit: kB, min: 0, max: 10000000, desc: "Storage capacity for images and logs (125 MB)"}
       delete_after_downlink: {value: true, desc: "Free an item's space once it is fully downlinked (off: it stays stored)"}
-      packet_bytes: {value: 200, unit: B, type: int, min: 1, max: 255, desc: "Downlink packet payload size (presentation only: packets = bytes sent / payload)"} # ASSUMED
+
+  # ---- Phase 11: fault injection (docs/contracts/ops.md, "Phase 11") ----
+  faults:
+    name: Faults
+    kind: faults
+    parent: sc
+    group: faults
+    desc: Injected failures. Truth only - the operator sees their effects in the telemetry, not these switches. Set them here, or with the inject_fault / clear_fault commands in the OPS tab (optional time and duration).
+    params:
+      mtq_x: {value: none, options: [none, stuck_zero, stuck_on, reversed], group: adcs, desc: "Magnetorquer X fault: stuck at zero, stuck on (full positive dipole in every on-window), or reversed polarity"}
+      mtq_y: {value: none, options: [none, stuck_zero, stuck_on, reversed], group: adcs, desc: "Magnetorquer Y fault: stuck at zero, stuck on (full positive dipole in every on-window), or reversed polarity"}
+      mtq_z: {value: none, options: [none, stuck_zero, stuck_on, reversed], group: adcs, desc: "Magnetorquer Z fault: stuck at zero, stuck on (full positive dipole in every on-window), or reversed polarity"}
+      mag: {value: none, options: [none, dropout, bias_jump], group: adcs, desc: "Magnetometer fault: dropout (reads zero) or a sudden bias of mag_bias_jump in a random direction"}
+      gyro: {value: none, options: [none, dropout, bias_jump], group: adcs, desc: "Gyro fault: dropout (reads zero) or a sudden bias of gyro_bias_jump in a random direction"}
+      css_dead: {value: false, group: adcs, desc: "Coarse sun sensors dead: all photodiodes read zero, no sun vector"}
+      deploy_wing_xp: {value: false, group: deploy, desc: "Wing X+ never releases: every burn fails"}
+      deploy_wing_xm: {value: false, group: deploy, desc: "Wing X- never releases: every burn fails"}
+      deploy_antenna: {value: false, group: deploy, desc: "Antenna never releases: every burn fails"}
+      mppt_dead: {value: none, options: [none, zm, ym, yp, xp, xm], group: power, desc: "One MPPT dead: its cells deliver nothing (the sunlight stays on the panel as heat)"}
+      panel_degraded: {value: none, options: [none, zm, ym, yp, xp, xm, wing_xp, wing_xm], group: power, desc: "One solar panel degraded to panel_factor of its output (a wing: both sides)"}
+      radio_silent: {value: false, group: radio, desc: "Radio silent: no transmission and no reception (link down both ways) until cleared; give a duration for a timed outage"}
+      radio_reset: {value: false, group: radio, desc: "Radio reset: silent for radio_reset_time, then back on at the start SF; switches itself off again"}
+      tx_degrade: {value: 0, unit: dB, min: 0, max: 30, group: radio, desc: "Transmit power degraded by this much (PA fault), same power draw; 0 = no fault"}
+      heater: {value: none, options: [none, stuck_on, stuck_off], group: thermal, desc: "Battery heater stuck on / off: ignores the thermostat and the AUTO / ON / OFF override"}
+      thermistor_offset: {value: 0, unit: K, min: -50, max: 50, group: thermal, desc: "Battery thermistor offset: the reading (thermal.t_batt, used by the thermostat) is the true temperature + this; 0 = no fault"}
+      obc_reboot: {value: false, group: obc, desc: "OBC watchdog reboot now: every system except the EPS goes down for obc_reboot_time (radio silent, ADCS off, image in progress lost, commands fail); then safe mode (stays until commanded), ADCS detumble, radio back at the start SF. The on-board command schedule is lost; stored images and the downlink queue survive. Switches itself off again"}
+      mag_bias_jump: {value: 5, unit: uT, min: 0, max: 100, group: fault settings, desc: "Size of a magnetometer bias jump"} # ASSUMED
+      gyro_bias_jump: {value: 0.5, unit: deg/s, min: 0, max: 10, group: fault settings, desc: "Size of a gyro bias jump"} # ASSUMED
+      panel_factor: {value: 50, unit: "%", min: 0, max: 100, group: fault settings, desc: "Output of the degraded panel, fraction of normal"} # ASSUMED
+      radio_reset_time: {value: 30, unit: s, min: 1, max: 3600, group: fault settings, desc: "How long a radio reset keeps the radio silent"} # ASSUMED
+      obc_reboot_time: {value: 20, unit: s, min: 1, max: 600, group: fault settings, desc: "How long an OBC reboot keeps every system except the EPS down"} # ASSUMED

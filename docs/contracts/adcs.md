@@ -245,3 +245,61 @@ cam_*, target_*, fl_*, pd_*, detumble_x_*) and `adcs.lock_field_angle`.
 * Not handled: in `ideal` field_lock the field is held for 1 s, so `att.w_b` from the
   finite difference is spiky (0 for 9 ticks, then a jump); the X sign is fixed to
   +orbit normal (no flip to the nearer side); camera looks south on the southbound half.
+
+## Phase 11: attitude estimator (`adcs.estimator`)
+* `truth_noise` (default, as before): controllers use the true attitude rotated by
+  `att_knowledge_err` noise and the raw gyro.
+* `estimator`: `physics/estimator.py` `Mekf`, a multiplicative EKF on attitude + gyro bias,
+  run in the ADCS step (1 Hz) before the controllers; they use its attitude and the
+  bias-corrected gyro (detumble, SAS, hold, manual rate). Each step: propagate with the
+  mean of the previous and current gyro samples (minus the bias estimate); then
+  * field + Sun available: TRIAD restart at the first fix (`est_triad_init`), afterwards
+    sequential updates magnetometer (`est_mag_sigma`) and Sun (`est_sun_sigma`):
+    status `sun-aided`;
+  * no sun vector: `est_mag_eclipse` on -> magnetometer-only update (`mag-only`), off
+    (default, as the brief asked) -> gyro propagation only (`gyro-only`);
+  * before the first fix: `init` (the wrong initial guess, `est_init_err` about a random axis).
+  References: `env.b_eci` (onboard field model = the truth model here) and `env.sun_eci`;
+  the sun vector needs full sunlight (`env.sun_fraction` > 0.99) and at least two lit
+  photodiodes (> `est_css_lit`); with orthonormal diodes the lit ones give their components
+  directly and an unlit one is <= 0, so the unit length fixes it (`css_sun_vector`). The old
+  `adcs.sun_b` estimate (sum I n) is unchanged and not used by the filter.
+  Process noise: `gyro_noise` (white) and `est_bias_walk`; initial bias sigma `gyro_bias`.
+  ADCS mode `off` (unpowered) drops the filter; it restarts when powered.
+* Channels (group `estimator`): `adcs.q_est[4]` (attitude the controllers use, either mode),
+  `adcs.est_err` (truth: angle to the true attitude), `adcs.est_sigma` (filter 1-sigma, largest
+  axis), `adcs.bias_est[3]`, `adcs.bias_err` (truth), `adcs.est_status` (truth_noise | init |
+  sun-aided | mag-only | gyro-only). `adcs.gyro_b` stays the raw reading.
+* ADCS bench summary gains `est_sun_med`, `est_ecl_med`, `est_ecl_max` (knowledge error after the
+  first fix, sunlit / eclipse) and `sun_aided` (%).
+* Check (bench worker, detumble then level_hold, 2 deg/s tip-off, 1.5 h, seeds 1-3):
+  truth_noise 0.8-1.5 deg sunlit / 1.3-1.6 deg eclipse (max 4.6-4.8); estimator 0.4-0.5 deg
+  sunlit / 1.0-2.1 deg eclipse median, max 1.9-2.7 deg (gyro-only drift), sun-aided 18-29 % of
+  the time; with `est_mag_eclipse` 0.3-0.5 / 0.2-0.3 deg (max 0.6-1.1). Detumble times unchanged;
+  the hold error (does not converge) is the same in every setting. Test: 40 deg wrong start,
+  no TRIAD -> 0.33 deg after 600 s sun-aided; gyro bias 0.035 -> error 0.0008 deg/s.
+  Cost: ~150 us per ADCS step with the filter on (bench ~18 000 ticks/s; default mode unchanged).
+* Assumed: initial guess 30 deg off, field 1 deg, Sun 3 deg, bias walk 1e-4 deg/s/sqrt(s),
+  photodiode lit above 5 %.
+* Not handled: no albedo on the sun sensors, no magnetometer calibration / torquer coupling,
+  the field reference equals the truth model (no model error unless injected as a bias
+  fault), single 1 Hz rate, no outlier rejection beyond the TRIAD start.
+
+# Phase 12: sensors and estimator
+
+* `adcs.css_axes`: 1..12 comma-separated signed body axes (`+X,-X,+Y,-Y,+Z,-Z`), live;
+  `adcs.css` has size 12 (`CSS_MAX`), the configured diodes first, the rest 0. An
+  unparseable value is logged and the previous diodes are kept.
+* Magnetometer reading = quantise(misalign(B) * (1 + mag_scale) + mag_bias +
+  mag_bias_rand * u + noise), u and the misalignment axis drawn at mission start from a
+  separate RNG stream (seed, 0x6D61), so the sensor noise sequence is unchanged.
+* Estimator: propagate on the gyro every step; magnetometer vector update whenever it
+  reads anything (dropout -> gyro-only); when sunlit (sun fraction > 0.99 and any diode
+  above `est_css_lit`) each diode is a scalar update y = n . R^T s (H = n^T [h x]); a diode
+  below the threshold whose predicted reading is above it is updated towards its reading.
+  Scalar sigma = sqrt(sin(est_sun_sigma)^2 + css_noise^2). TRIAD start (`est_triad_init`)
+  needs a full sun vector: `css_sun_vector` (least squares on the lit diodes; with lit
+  normals in a plane the out-of-plane part from the unit length, sign from the dark
+  diodes; None if ambiguous). Until the TRIAD fix the status is `init`.
+* Status enum: truth_noise, init, sun-aided, mag+gyro, gyro-only (`mag-only` renamed,
+  `est_mag_eclipse` removed).

@@ -1,5 +1,6 @@
 // Orbit view. World frame = ECI, 1 unit = 1 km, +Z up (north).
 import * as THREE from "three";
+import { SAT_ICON_PATHS } from "../lib/satIcon";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { store, tm, tm1 } from "../lib/store";
 import { pose } from "../lib/pose";
@@ -8,6 +9,9 @@ import { makeMoon, moonEci, MOON_R_KM } from "./moon";
 import { setTextureCap } from "./earth";
 import { createEarth, llToVec, RE_KM, type Earth } from "./earth";
 import type { ViewController } from "./SceneManager";
+import { SAA } from "../lib/saa";
+import { fmtUtc } from "../lib/format";
+import { rest } from "../lib/store";
 
 export function makeLabel(text: string, color = "#c9d4da", px = 13): THREE.Sprite {
   const cv = document.createElement("canvas");
@@ -98,6 +102,17 @@ export class OrbitView implements ViewController {
   private moon = makeMoon(MOON_R_KM);
   private fieldGroup = new THREE.Group();
   private fieldMission = -1;
+  // phase 14: forecast track coloured by sunlight and the next pass; camera footprint; image trail; SAA
+  private trackSegs = new THREE.Group();
+  private passPath = new THREE.Group();
+  private nextLabel: THREE.Sprite | null = null;
+  private nextLabelText = "";
+  private footprint = lineObj(0xff8c42, 0.95);
+  private boresight = lineObj(0xff8c42, 0.45, true);
+  private imgGroup = new THREE.Group();
+  private imgSeen = "";
+  private imgPoll = 0;
+  private saa: THREE.Mesh;
 
   constructor(dom: HTMLElement) {
     this.camera.up.set(0, 0, 1);
@@ -109,31 +124,61 @@ export class OrbitView implements ViewController {
     this.scene.background = new THREE.Color(0x05070a);
     this.starPts = stars();
     this.scene.add(this.starPts, this.moon.mesh);
-    this.earth = createEarth();
+    this.earth = createEarth({ detail: false });   // phase 25: the small maps (whole-Earth view)
     this.scene.add(this.earth.root);
     // satellite marker
-    this.sat = new THREE.Sprite(new THREE.SpriteMaterial({ map: diamondTex("#ffb347"), sizeAttenuation: false, depthTest: false }));
-    this.sat.scale.set(0.028, 0.028, 1);
+    // phase 25: simplified SpaceCoffee-1 pictogram (body, two wings at 45 degrees, antenna)
+    this.sat = new THREE.Sprite(new THREE.SpriteMaterial({ map: satIconTex("#ffb347"), sizeAttenuation: false, depthTest: false, transparent: true }));
+    this.sat.scale.set(0.036, 0.036, 1);
     this.sat.renderOrder = 11;
     this.sat.userData.entity = "sc";
     this.scene.add(this.sat);
     this.satLabel = makeLabel("SC-1", "#ffb347");
+    this.satLabel.center.set(-0.3, 0.5);      // phase 25: clear of the icon
     this.scene.add(this.satLabel);
     // ground station (ECEF child)
     this.gs = new THREE.Mesh(new THREE.ConeGeometry(70, 220, 4), new THREE.MeshBasicMaterial({ color: 0xffb347 }));
     this.gs.userData.entity = "gs";
     this.earth.ecef.add(this.gs);
-    this.gsLabel = makeLabel("GLIWICE", "#ffb347", 11);
+    this.gsLabel = makeLabel("GLIWICE", "#ffb347", 9);   // phase 25: a bit smaller
     this.earth.ecef.add(this.gsLabel, this.gsCircle, this.trackPast, this.trackFuture);
     this.orbitPath.userData.entity = "orbit";
     this.scene.add(this.orbitPath, this.sunLine, this.nadirLine, this.link.group);
-    this.sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xffe2a0, sizeAttenuation: false, depthWrite: false, transparent: true }));
+    this.sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex(), color: 0xffffff, sizeAttenuation: false, depthWrite: false, transparent: true }));
     this.sunSprite.scale.set(0.09, 0.09, 1);
     this.scene.add(this.sunSprite);
     const sunLab = makeLabel("SUN", "#ffd27a", 11);
     this.sunSprite.add(sunLab);
     this.fieldGroup.visible = false;
     this.earth.ecef.add(this.fieldGroup);
+    // phase 14
+    this.earth.ecef.add(this.trackSegs, this.imgGroup);
+    this.scene.add(this.passPath, this.footprint, this.boresight);
+    const sg = new THREE.SphereGeometry(RE_KM * 1.0035, 128, 64);
+    sg.rotateX(Math.PI / 2);
+    this.saa = new THREE.Mesh(sg, new THREE.ShaderMaterial({
+      uniforms: { c: { value: new THREE.Vector4(SAA.lat0, SAA.lon0, SAA.sLat, SAA.sLon) } },
+      vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `uniform vec4 c; varying vec3 vP;
+        void main(){
+          float lat = degrees(asin(clamp(vP.z, -1.0, 1.0)));
+          float lon = degrees(atan(vP.y, vP.x));
+          float dl = mod(lon - c.y + 540.0, 360.0) - 180.0;
+          float a = (lat - c.x) / c.z, b = dl / c.w;
+          float v = exp(-(a * a + b * b));
+          float edge = smoothstep(0.47, 0.5, v) - smoothstep(0.5, 0.53, v);
+          float fill = smoothstep(0.45, 1.0, v) * 0.22;
+          float alpha = max(fill, edge * 0.85);
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(vec3(1.0, 0.35, 0.25), alpha);
+        }`,
+      transparent: true, depthWrite: false,
+    }));
+    this.earth.ecef.add(this.saa);
+    const saaLab = makeLabel("SAA", "#ff7a5c", 11);
+    (saaLab.material as THREE.SpriteMaterial).depthTest = true;     // hidden when on the far side
+    saaLab.position.copy(llToVec((SAA.lat0 * Math.PI) / 180, (SAA.lon0 * Math.PI) / 180, RE_KM * 1.01));
+    this.saa.add(saaLab);
   }
 
   /** Tilted-dipole field lines (ECEF) from the degree-1 IGRF terms (GET /api/field). */
@@ -239,6 +284,10 @@ export class OrbitView implements ViewController {
       }
     }
     if (store.slow && store.slow !== this.slowSeen) this.updateSlow();
+    // phase 14 overlays
+    this.saa.visible = S.showSaa;
+    this.updateFootprint();
+    this.pollImages();
     this.fieldGroup.visible = store.fieldLines;
     if (store.fieldLines && st && st.mission_id !== this.fieldMission) {
       this.fieldMission = st.mission_id;
@@ -293,7 +342,8 @@ export class OrbitView implements ViewController {
       if (tt >= t - 30) fut.push(p);
     });
     setLine(this.trackPast, past);
-    setLine(this.trackFuture, fut);
+    setLine(this.trackFuture, []);           // phase 14: replaced by the coloured segments below
+    this.colourTrack(slow, t);
     // ground station + visibility circle (spherical approximation)
     const { lat, lon } = slow.gs;
     const u = llToVec(lat, lon, 1);
@@ -314,6 +364,124 @@ export class OrbitView implements ViewController {
       }
       setLine(this.gsCircle, pts);
     }
+  }
+
+  /** phase 14: future ground track in runs: sunlit (cyan), Earth's shadow (blue), next pass (pink, plus
+   *  the same stretch of the 3D orbit and a NEXT PASS label at its start). */
+  private colourTrack(slow: NonNullable<typeof store.slow>, t: number) {
+    const clear = (g: THREE.Group) => {
+      for (const c of [...g.children]) { g.remove(c); (c as THREE.Line).geometry?.dispose(); }
+    };
+    clear(this.trackSegs);
+    clear(this.passPath);
+    const nxt = slow.passes.find((p) => p.los > t);
+    const gt = slow.ground_track, lit = gt.lit ?? [];
+    const kind = (i: number) => (nxt && gt.t[i] >= nxt.aos && gt.t[i] <= nxt.los ? 2 : lit[i] === 0 ? 1 : 0);
+    const COL = [0x5ad1e6, 0x4a62e0, 0xff4fb8];
+    let run: THREE.Vector3[] = [], k = -1;
+    const flush = () => {
+      if (run.length > 1) {
+        const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(run),
+          new THREE.LineBasicMaterial({ color: COL[k], transparent: true, opacity: k === 2 ? 1 : 0.9 }));
+        l.renderOrder = k === 2 ? 3 : 2;
+        this.trackSegs.add(l);
+      }
+    };
+    let prevLon: number | null = null;
+    for (let i = 0; i < gt.t.length; i++) {
+      if (gt.t[i] < t - 30) continue;
+      const [la, lo] = gt.latlon[i];
+      const p = llToVec(la, lo, RE_KM * (kind(i) === 2 ? 1.004 : 1.002));
+      const kk = kind(i);
+      const wrap = prevLon !== null && Math.abs(lo - prevLon) > Math.PI;
+      if (kk !== k || wrap) {
+        if (kk !== k && run.length && !wrap) run.push(p);       // close the gap between runs
+        flush();
+        run = [];
+        k = kk;
+      }
+      run.push(p);
+      prevLon = lo;
+    }
+    flush();
+    if (nxt) {
+      const pts = slow.orbit_path.t.map((tt, i) => [tt, i] as const).filter(([tt]) => tt >= nxt.aos && tt <= nxt.los)
+        .map(([, i]) => new THREE.Vector3(...(slow.orbit_path.r[i] as [number, number, number])).multiplyScalar(1e-3));
+      if (pts.length > 1) this.passPath.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xff4fb8 })));
+      const i0 = gt.t.findIndex((tt) => tt >= nxt.aos);
+      const txt = `NEXT PASS ${fmtUtc(nxt.aos, false)} · ${Math.round((nxt.max_el * 180) / Math.PI)}°`;
+      if (txt !== this.nextLabelText) {
+        this.nextLabelText = txt;
+        if (this.nextLabel) { this.earth.ecef.remove(this.nextLabel); this.nextLabel.material.map?.dispose(); }
+        this.nextLabel = makeLabel(txt, "#ff4fb8", 11);
+        this.earth.ecef.add(this.nextLabel);
+      }
+      if (this.nextLabel && i0 >= 0) {
+        const [la, lo] = gt.latlon[i0];
+        this.nextLabel.position.copy(llToVec(la, lo, RE_KM * 1.01));
+        this.nextLabel.visible = true;
+      } else if (this.nextLabel) this.nextLabel.visible = false;
+    } else if (this.nextLabel) this.nextLabel.visible = false;
+  }
+
+  /** phase 14: camera (+Z) field of view projected on the Earth, and the boresight. */
+  private updateFootprint() {
+    const P = pose();
+    const on = store.settings.showFootprint && P.ok;
+    this.footprint.visible = this.boresight.visible = !!on;
+    if (!on) return;
+    const fovH = Number(store.params.get("camera.fov_h")?.value ?? (50 * Math.PI) / 180);
+    const rh = Number(store.params.get("camera.res_h")?.value ?? 1920), rv = Number(store.params.get("camera.res_v")?.value ?? 1080);
+    const th = Math.tan(fovH / 2), tv = th * (rv / rh);
+    const r = P.r.clone().multiplyScalar(1e-3);
+    const R = RE_KM;
+    const hit = (dirB: THREE.Vector3): THREE.Vector3 | null => {
+      const d = dirB.clone().normalize().applyQuaternion(P.q);
+      const b = r.dot(d), c = r.lengthSq() - R * R, disc = b * b - c;
+      if (disc < 0) return null;
+      const s = -b - Math.sqrt(disc);
+      return s > 0 ? r.clone().addScaledVector(d, s).multiplyScalar(1.001) : null;
+    };
+    // edge of the image: sample the four sides (x = body +X right, y = body +Y up)
+    const pts: THREE.Vector3[] = [];
+    const side = (x0: number, y0: number, x1: number, y1: number) => {
+      for (let k = 0; k < 12; k++) {
+        const f = k / 12;
+        const q = hit(new THREE.Vector3((x0 + (x1 - x0) * f) * th, (y0 + (y1 - y0) * f) * tv, 1));
+        if (q) pts.push(q);
+      }
+    };
+    side(-1, -1, 1, -1); side(1, -1, 1, 1); side(1, 1, -1, 1); side(-1, 1, -1, -1);
+    if (pts.length) pts.push(pts[0].clone());
+    setLine(this.footprint, pts.length > 3 ? pts : []);
+    const c = hit(new THREE.Vector3(0, 0, 1));
+    setLine(this.boresight, c ? [r, c] : []);
+  }
+
+  /** phase 14: where each image was taken (camera target), green = check ok, amber = flagged. */
+  private pollImages() {
+    const now = performance.now();
+    if (now - this.imgPoll < 5000) return;
+    this.imgPoll = now;
+    type Img = { id: number; camera?: { target_lat?: number | null; target_lon?: number | null; ok?: boolean } | null };
+    rest<Img[] | { images: Img[] }>("GET", "/api/images")
+      .then((r) => {
+        const list = Array.isArray(r) ? r : r.images ?? [];
+        const key = JSON.stringify(list.map((i) => [i.id, i.camera?.target_lat ?? null]));
+        if (key === this.imgSeen) return;
+        this.imgSeen = key;
+        this.imgGroup.clear();
+        for (const i of list) {
+          const la = i.camera?.target_lat ?? null, lo = i.camera?.target_lon ?? null;
+          if (la === null || lo === null) continue;
+          const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: diamondTex(i.camera?.ok ? "#7bd88f" : "#ffb347"), sizeAttenuation: false, depthTest: true }));
+          s.scale.set(0.014, 0.014, 1);
+          s.position.copy(llToVec((la * Math.PI) / 180, (lo * Math.PI) / 180, RE_KM * 1.004));
+          const lab = makeLabel(`IMG ${i.id}`, i.camera?.ok ? "#7bd88f" : "#ffb347", 9);
+          lab.position.copy(s.position);
+          this.imgGroup.add(s, lab);
+        }
+      }).catch(() => {});
   }
 
   private occluded(p: THREE.Vector3): boolean {
@@ -343,6 +511,25 @@ export class OrbitView implements ViewController {
   }
 }
 
+/** phase 25: SpaceCoffee-1 pictogram: square body, two wings at 45 degrees, thin antenna line.
+ *  Same drawing as the SatIcon component (left bar). */
+function satIconTex(color: string): THREE.CanvasTexture {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 128;
+  const g = cv.getContext("2d")!;
+  g.translate(64, 64);
+  g.scale(128 / 32, 128 / 32);
+  g.translate(-16, -16);
+  g.strokeStyle = color; g.fillStyle = color; g.lineCap = "round"; g.lineJoin = "round";
+  for (const p of SAT_ICON_PATHS) {
+    const path = new Path2D(p.d);
+    if (p.fill) g.fill(path);
+    else { g.lineWidth = p.w ?? 1.6; g.stroke(path); }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 function diamondTex(color: string): THREE.CanvasTexture {
   const cv = document.createElement("canvas");
   cv.width = cv.height = 64;
@@ -360,10 +547,10 @@ function glowTex(): THREE.CanvasTexture {
   cv.width = cv.height = 128;
   const g = cv.getContext("2d")!;
   const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  gr.addColorStop(0, "rgba(255,250,230,1)");
-  gr.addColorStop(0.15, "rgba(255,225,150,0.9)");
-  gr.addColorStop(0.4, "rgba(255,180,80,0.25)");
-  gr.addColorStop(1, "rgba(255,160,60,0)");
+  gr.addColorStop(0, "rgba(255,255,255,1)");          // phase 25: white Sun
+  gr.addColorStop(0.15, "rgba(255,255,255,0.9)");
+  gr.addColorStop(0.4, "rgba(246,249,255,0.25)");
+  gr.addColorStop(1, "rgba(240,245,255,0)");
   g.fillStyle = gr;
   g.fillRect(0, 0, 128, 128);
   return new THREE.CanvasTexture(cv);

@@ -60,7 +60,12 @@ export interface SchemaMsg {
   modules: { name: string; rate: number; order: number }[];
   warp_steps: number[];
   model_map: ModelMap;
+  inspector?: InspectorLayout; // phase 11: config/inspector.yaml
 }
+
+// ---- phase 11: Inspector layout (config/inspector.yaml)
+export interface InspectorSection { section: string; color?: string; params?: string[]; channels?: string[]; desc?: string }
+export interface InspectorLayout { hidden?: string[]; entities?: Record<string, InspectorSection[]> }
 
 export interface ModelMap {
   units_to_mm?: number;
@@ -103,7 +108,7 @@ export interface SlowMsg {
   mission_id: number;
   t: number;
   orbit_path: { t: number[]; r: number[][] };
-  ground_track: { t: number[]; latlon: number[][] };
+  ground_track: { t: number[]; latlon: number[][]; lit?: number[] };
   passes: Pass[];
   gs: { lat: number; lon: number; alt: number; min_elev: number };
   ephemeris: { start: number; end: number; step: number; compute_ms: number };
@@ -116,7 +121,10 @@ export interface OpsCommandDef { id: string; name: string; args: OpsArg[] }
 export interface OpsScheduleItem {
   id: string | number; command: string; args: Record<string, unknown>; exec_met: number | null; state: string; via: string;
 }
-export interface OpsQueueItem { id: string | number; name: string; kind: string; size_kb: number; sent_kb: number }
+export interface OpsQueueItem {
+  id: string | number; name: string; kind: string; size_kb: number; sent_kb: number;
+  packets_total?: number; packets_done?: number; packets_lost?: number; packets_resent?: number; cells?: string; // phase 11
+}
 export interface OpsState {
   mode: string;
   modes: { id: string; name: string }[];
@@ -124,7 +132,9 @@ export interface OpsState {
   schedule: OpsScheduleItem[];
   queue: OpsQueueItem[];
   ground: { last_contact_met: number | null; age_s: number | null };
+  faults?: OpsFault[] | null; // phase 11: active faults (truth only)
 }
+export interface OpsFault { fault: string; value: string; since_met: number; until_met: number | null }
 
 export interface SimEvent {
   seq: number;

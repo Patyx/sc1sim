@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { rest, setUi, store, tm1 } from "../lib/store";
 import { DEG, fmtNum } from "../lib/format";
 import { download } from "../lib/plot";
+import PowerFlow from "./PowerFlow";      // phase 12
 
 type Row = Record<string, unknown>;
 interface Report { modes?: Row[]; rows?: Row[]; beta?: number; beta_deg?: number; eclipse_fraction?: number; units?: Record<string, string>; [k: string]: unknown }
@@ -65,6 +66,9 @@ export default function PowerReport() {
         {isNum(rep?.generation_avg_mw) && <> · generation (orbit average) <b>{fmtNum(rep!.generation_avg_mw as number)} mW</b>{rep?.generation_note ? <span className="dim"> ({String(rep.generation_note)})</span> : null}</>}
         {" "}· MET {store.state ? (store.state.met / 3600).toFixed(2) : "—"} h · parameters as currently set
       </div>
+      <div className="pgroup-name" style={{ marginTop: 8 }}>LIVE POWER FLOW</div>
+      <PowerFlow />
+      <div className="pgroup-name" style={{ marginTop: 8 }}>PER MODE</div>
       {err && <div className="empty">{err}</div>}
       {rows.length > 0 && (
         <table className="grid report-table">

@@ -75,14 +75,24 @@ entities:
     params:
       beamwidth: {value: 36, unit: deg, min: 5, max: 120, desc: "Yagi 3 dB beamwidth"} # ASSUMED
       max_point_loss: {value: 25, unit: dB, min: 3, max: 60, desc: "Cap on pointing loss (sidelobe / backlobe level)"} # ASSUMED
-      roll: {value: 0, unit: deg, min: -90, max: 90, desc: "Yagi element roll about boresight (0 = horizontal polarization)"}
+      roll: {value: 0, unit: deg, min: -90, max: 90, desc: "Yagi element roll about boresight (0 = horizontal polarization); dual_linear: the H Yagi, V is 90 deg from it"}
+      pol_rx: {value: single_linear, options: [single_linear, dual_linear, circular], desc: "Receive polarization. single_linear: one linear Yagi (roll). dual_linear: H and V Yagis with separate receivers, a packet is received if either decodes it (selection diversity, at most ~3 dB polarization loss). circular: RHCP/LHCP, constant 3 dB against the linear dipole plus ar_loss, immune to Faraday rotation"}
+      pol_tx: {value: H, options: [H, V, circular], desc: "Uplink transmit polarization with dual_linear (only one antenna transmits; circular = both Yagis through a hybrid). single_linear transmits on its Yagi, circular on the circular antenna"}
+      ar_loss: {value: 0.5, unit: dB, min: 0, max: 6, desc: "Circular polarization: extra loss from the antenna axial ratio (non-ideal circular), on top of the 3 dB linear-to-circular loss"} # ASSUMED
       pol_mode: {value: computed, options: [computed, fixed], desc: "Polarization loss from geometry or the fixed value"}
       pol_fixed: {value: 3, unit: dB, min: 0, max: 40, desc: "Polarization loss when pol_mode is fixed"} # ASSUMED
       pol_iso: {value: 20, unit: dB, min: 0, max: 60, desc: "Cross-polar isolation: maximum polarization loss"} # ASSUMED
-      cable_loss: {value: 2, unit: dB, min: 0, max: 20, desc: "Cable, connector and misc losses (each direction)"} # ASSUMED
-      nf: {value: 2, unit: dB, min: 0, max: 20, desc: "Receiver noise figure (masthead LNA)"} # ASSUMED
+      cable_loss: {value: 2, unit: dB, min: 0, max: 20, desc: "Coax run mast -> shack. Receive: after the LNA when lna_at_antenna is on (little effect), before it when off (raises the system noise). Transmit: always in the path"} # ASSUMED
+      feed_loss: {value: 0.3, unit: dB, min: 0, max: 10, desc: "Jumper, connectors and switch between the Yagi and the LNA / first coax (both directions)"} # ASSUMED
+      lna_at_antenna: {value: true, desc: "LNA mounted at the antenna (masthead): the coax comes after it. Off: the LNA sits in the shack after the coax"}
+      lna_gain: {value: 20, unit: dB, min: 0, max: 40, desc: "LNA gain (sets how much the stages behind it add to the system noise)"} # ASSUMED
+      nf: {value: 2, unit: dB, min: 0, max: 20, desc: "LNA noise figure (first active stage)"} # ASSUMED
+      rx_nf: {value: 6, unit: dB, min: 0, max: 20, desc: "Receiver (E22-400M33S / SX1268) noise figure behind the LNA and coax"} # ASSUMED
+      t_sky: {value: 100, unit: K, min: 0, max: 5000, desc: "Sky noise temperature seen by the Yagi (galactic background + ground spill-over); added to the man-made noise ext_noise"} # ASSUMED
+      impl_loss: {value: 1, unit: dB, min: 0, max: 10, desc: "Ground receiver implementation loss: subtracted from the downlink margin"} # ASSUMED
       ext_noise: {value: 10, unit: dB, min: -10, max: 50, desc: "Man-made (city) noise, dB above kT0B; ITU-R P.372 business median ~4 dB at 435 MHz, plus local interference"} # ASSUMED
-      atm_loss: {value: 0.5, unit: dB, min: 0, max: 10, desc: "Atmospheric / ionospheric loss"} # ASSUMED
+      atm_loss: {value: 0.05, unit: dB, min: 0, max: 5, desc: "Atmospheric (tropospheric, gaseous) loss at zenith; grows with the slant path through a layer of atm_height (~x10 at 5 deg elevation). ITU-R P.676 gives ~0.04 dB at 435 MHz. Ionospheric absorption and scintillation are on the Ionosphere entity"} # ASSUMED
+      atm_height: {value: 6, unit: km, min: 0.5, max: 20, desc: "Equivalent height of the absorbing atmosphere used for the elevation scaling of atm_loss"} # ASSUMED
   gs.rotator:
     name: Az/el rotator
     kind: rotator
@@ -98,6 +108,34 @@ entities:
       park_az: {value: 0, unit: deg, min: 0, max: 360, desc: "Park azimuth"} # ASSUMED
       park_el: {value: 0, unit: deg, min: -10, max: 90, desc: "Park elevation"} # ASSUMED
       preposition: {value: 180, unit: s, min: 0, max: 3600, desc: "Move to the AOS azimuth this long before AOS"} # ASSUMED
+
+  # ---- Phase 11: ionosphere (Faraday rotation) and the link budget (docs/contracts/comms.md) ----
+  iono:
+    name: Ionosphere
+    kind: environment
+    parent: env
+    group: ionosphere
+    desc: Diurnal TEC model, single-layer slant TEC and Faraday rotation of the 435 MHz linear polarization.
+    params:
+      enabled: {value: true, desc: "Ionosphere on: Faraday rotation adds to the polarization mismatch (linear antennas), absorption applies. Off: no TEC, no rotation, no absorption"}
+      vtec_day_peak: {value: 30, unit: TECU, min: 0, max: 200, desc: "Daytime peak vertical TEC over the ground station's geomagnetic latitude (moderate solar activity)"} # ASSUMED
+      vtec_night: {value: 5, unit: TECU, min: 0, max: 100, desc: "Night-time floor of the vertical TEC"} # ASSUMED
+      peak_hour: {value: 14, unit: h, min: 0, max: 24, desc: "Local solar time of the daytime TEC peak"} # ASSUMED
+      day_width: {value: 14, unit: h, min: 1, max: 24, desc: "Width of the cosine-shaped daytime TEC bulge (centred on peak_hour); night floor outside it"} # ASSUMED
+      solar_activity: {value: 1.0, unit: "-", min: 0.3, max: 2, desc: "Solar activity scale on the whole TEC (0.3 solar minimum ... 2 strong maximum)"} # ASSUMED
+      shell_height: {value: 350, unit: km, min: 150, max: 1000, desc: "Height of the thin-shell ionosphere (pierce point and mapping function)"} # ASSUMED
+      frac_below_sat: {value: 0.6, unit: "-", min: 0, max: 1, desc: "Fraction of the electron column below the satellite (it flies near the F2 peak at ~525 km), applied to the slant TEC"} # ASSUMED
+      absorption: {value: 0.1, unit: dB, min: 0, max: 5, desc: "Ionospheric absorption (tiny at 435 MHz; constant), both directions"} # ASSUMED
+      scint_margin: {value: 1, unit: dB, min: 0, max: 20, desc: "Scintillation fade margin at zenith (mid-latitude UHF), both directions; scaled by (ionospheric slant factor)^scint_exp towards the horizon. Applied whether or not the TEC model is on"} # ASSUMED
+      scint_exp: {value: 0.5, unit: "-", min: 0, max: 2, desc: "Exponent of the slant factor for the scintillation margin (ITU-R P.531: about 0.5, up to 1 in strong scintillation)"} # ASSUMED
+      pre_aos: {value: 180, unit: s, min: 0, max: 1800, desc: "Faraday rotation (and the polarization angle) is computed from this long before AOS, along the line of sight (elevation clamped at the horizon)"}
+
+  link:
+    name: Link budget
+    kind: link
+    parent: gs
+    group: link
+    desc: Downlink (comms.dl.*) and uplink (comms.ul.*) budgets term by term; parameters sit on the Radio, Tape dipole, ground station, Ground RF chain and Ionosphere.
 
   env.mag:
     name: Magnetic field

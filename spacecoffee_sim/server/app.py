@@ -158,6 +158,9 @@ def create_app(runner: SimRunner) -> FastAPI:
     # Phase 9: ADCS authority forecast and ADCS test bench
     from .adcs_routes import register as register_adcs
     register_adcs(app, runner)
+    # Phase 25: parameter sweeps
+    from .sweep import register as register_sweep
+    register_sweep(app, runner)
     # Phase 3 UI endpoints (sky, field, presets, research); before the static catch-all
     from .ui_api import register as register_ui
     register_ui(app, runner)

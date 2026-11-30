@@ -6,6 +6,12 @@ deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
 Click install.bat, after it finishes, run.bat, the frontend opens in a browser.
 
+**On a new computer** (Windows 10 / 11, 64-bit, internet needed the first time): run
+**setup.bat**. It finds Python 3.10+ or installs Python 3.12 for the current user (winget,
+otherwise the official python.org installer), then runs install.bat (private `.venv` with
+the requirements; pip comes with Python). After that, start with run.bat. `.venv`, saves and
+research runs are created on that computer; they are not part of an exported copy.
+
 
 Node.js is **not** needed to run: the built frontend is committed in `frontend/dist`.
 
@@ -120,7 +126,14 @@ battery side) and state (ACT / STBY / OFF). A coloured edge marks a warning or
 alarm. Click a row to open it in the inspector. *ENTITY TREE*: the full tree.
 
 **Inspector (right).** The title row has **TRUTH / GROUND** (GROUND dims
-truth-only channels). The **thruster** (Thruster (VAT)) and the
+truth-only channels). *(Phase 11, rebuilt frontend)* Telemetry and parameters are
+in coloured sections, the most used first: amber = control (modes, switches), cyan =
+live state, violet = radio/link, green = power, red = thermal, blue = tuning and
+sensors, grey = geometry. Anything not in a section follows below (*other · group*).
+The sections live in `config/inspector.yaml` (per entity, in order; `face.*` / `wing.*`
+cover all faces and wings); edit it and restart run.bat to re-order, no rebuild needed.
+Its `hidden` list removes parameters from the Inspector and PARAMS (now
+`radio.efficiency`). The **thruster** (Thruster (VAT)) and the
 **battery** show an AUTO / ON / OFF control in their header: thruster ON
 charges and fires continuously at `vat.pulse_rate` whatever the sequencer
 mode (pulses, impulse and delta-V keep counting; OFF blocks firing; AUTO =
@@ -135,11 +148,13 @@ the strip chart.
 
 **Centre views** (tabs above the viewer). In the Orbit, Satellite and Camera
 views, **MAP / REALISTIC** switches the Earth rendering. Realistic uses
-`assets/Daylight_topo_10800x5400.jpg` (day), `assets/BlackMarble_3600x1800.jpg`
-(night lights) and `assets/cloud_combined_2048x1024.jpg` (clouds, toggle
-*CLOUDS*) with a blue haze at the limb; the day map is downscaled to the
-GPU's texture limit when loaded. If a file is missing, a note appears in the
-toolbar and the map look is kept.
+`assets/Daylight_topo*` (day), `assets/BlackMarble*` (night lights) and
+`assets/cloud_combined*` (clouds, toggle in Settings) with a blue haze at the limb. Any
+size and format works (AVIF, WebP, PNG, JPEG); when several files share a name stem the
+preferred format wins (AVIF first), so a re-encoded copy replaces the original without
+deleting it (`spacecoffee_sim/textures.py`). The maps are downscaled to the GPU limit and
+the Settings texture resolution (at most 8192 x 4096) when loaded. If a file is missing,
+a note appears and the map look is kept.
 * *ORBIT*: Earth with day/night, orbit, ground track, Gliwice and its
   visibility circle, Sun. *B FIELD* draws tilted-dipole field lines;
   *FOLLOW SAT* keeps the satellite centred.
@@ -159,7 +174,7 @@ toolbar and the map look is kept.
   `stay`) live. When the ADCS provides manual torquer overrides, three switches
   (− / 0 / +, `adcs.manual_x/y/z`) and a *MANUAL MODE* button appear here and in
   the ADCS inspector header. During a pass a line points to Gliwice.
-  Model details: the front face uses `assets/Front texture.JPG` when present;
+  Model details: the front face uses `assets/Front texture.*` when present;
   the thruster shows its copper anode, ceramic ring and zinc cathode ring with
   a blue-green flash on each pulse; the lens flashes while a photo is taken and
   a green LED blinks on the OBC while it compresses; *HEATER* appears on the
@@ -273,6 +288,498 @@ yourself.
   the parameters is shown (cell layouts per face from the renders, camera low
   on the front face with the 10 mm tape antenna just above it).
 
+### Radio link: budget, ionosphere, polarization, packets (phase 11)
+
+* **Link budget.** Inspector of *Radio (LoRa)*, *Ground station Gliwice*, *Ground RF
+  chain*, *Tape dipole* or *Link budget*: the **LINK BUDGET** box (click the title to
+  fold) with DOWNLINK / UPLINK tabs, a waterfall of the signal level through the chain
+  (green = gain, red = loss, red dashed = noise, amber dashed = demodulation threshold)
+  and the table of terms down to the MARGIN. Click a row with ▸ to edit the parameters
+  that set that term right there; click the *pol = geom + Faraday* line for the
+  ionosphere parameters. *(Needs the rebuilt frontend.)* Every term is also a channel
+  on the **Link budget** entity (under the ground station in the tree): `comms.dl.*`,
+  `comms.ul.*`, chartable with ∿.
+* **Noise.** *Ground RF chain*: `lna_at_antenna` (masthead LNA: the coax comes after it),
+  `lna_gain`, `nf` (LNA), `rx_nf` (receiver), `feed_loss`, `cable_loss`, `t_sky` and
+  `ext_noise` (city noise). Watch `comms.dl.t_sys` and `comms.dl.nf_sys`: with the LNA
+  in the shack the coax adds its loss dB for dB to the system noise figure.
+* **Ionosphere.** Entity *Ionosphere* (under Environment): `enabled`, TEC day peak /
+  night floor, peak hour, bulge width, solar activity, shell height, fraction below the
+  satellite, absorption, scintillation margin. Telemetry on *Ground RF chain*:
+  `comms.vtec`, `comms.stec`, `comms.faraday_deg` (rotation along the path),
+  `comms.pol_angle_deg` (total mismatch = geometry + Faraday). Faraday rotation is a
+  few tens of degrees at night and up to ~100 deg by day at 435 MHz.
+* **Ground polarization.** *Ground RF chain* `pol_rx`: `single_linear` (one Yagi,
+  `roll`), `dual_linear` (H and V Yagis with separate receivers; a packet counts if
+  either decodes it, so polarization loss stays below ~3 dB; `comms.dl.prx_h/_v` and
+  `comms.dl.branch` show both), `circular` (constant 3 dB + `ar_loss`, no Faraday
+  effect). `pol_tx` picks the uplink polarization with dual_linear.
+* **Packets.** *Radio* `packet_link` (on): packets back to back at `tx_duty` while
+  downlinking; the link is re-checked every `link_sample` inside each packet, so a
+  spinning dipole or a polarization null drops packets (`per_width_db` sets how sharp
+  the drop-off is around 0 dB margin). Lost fragments are re-sent after the rest of
+  their item. Telemetry on *Radio*: packets sent / lost / re-sent (total and this pass),
+  `comms.per`, `comms.throughput`. LOG: *Drop burst* entries, and the pass summary
+  gives packets and PER. OPS tab and Ground view grids: red cells = lost and waiting,
+  amber = received after a re-send *(rebuilt frontend)*. The framing (255-byte payload,
+  explicit header, CRC, 8-symbol preamble) is fixed in `physics/lora.py`;
+  `radio.efficiency` only applies with `packet_link` off.
+
+### Attitude estimator (phase 11)
+
+* Inspector **ADCS**, section *Attitude estimator*: `estimator` = `truth_noise` (as before:
+  truth + knowledge noise) or `estimator` (a Kalman filter on attitude + gyro bias from the
+  magnetometer and the sun sensors; the controllers then fly on its estimate). Watch
+  `adcs.est_status` (sun-aided / mag+gyro / gyro-only / init), `adcs.est_err` (true error,
+  T), `adcs.est_sigma` (the filter's own uncertainty) and `adcs.bias_est`. Phase 12: it
+  always propagates on the gyro and corrects with the magnetometer; when sunlit every
+  photodiode is an extra scalar check (a single lit diode counts, and a dark diode the
+  estimate expects lit corrects it too). `est_triad_init`, `est_init_err` and the sigmas
+  are the knobs (`est_mag_eclipse` is gone: the magnetometer is always used).
+* **ADCS page**: set `adcs.estimator` (and the est_* knobs) live, then *NEW TRIAL*; the summary
+  now lists the knowledge error in sunlight and eclipse and the sun-aided time.
+
+### Faults (phase 11)
+
+* **Inject** from the **OPS** tab: the **FAULTS** panel (pick a fault, a value, optionally
+  a duration in seconds, *INJECT*; *clear* / *clear all*) *(rebuilt frontend)*, or the
+  command composer: *Inject fault (sim)* / *Clear fault (sim)*, with *AT MET*
+  for a timed fault and `duration` for an outage that ends by itself (works in the
+  current build too). Fault commands always act directly, whatever UPLINK / DIRECT says.
+  You can also set the parameters on the **Faults** entity in the Inspector.
+* **Faults:** torquer axis stuck at zero / stuck on / reversed; magnetometer or gyro
+  dropout or bias jump; sun sensors dead; a wing or the antenna never releasing; a dead
+  MPPT or a degraded panel; radio silent, radio reset, TX power degraded; battery
+  heater stuck on / off, thermistor offset; OBC watchdog reboot (phase 12: every system
+  except the EPS is down for `faults.obc_reboot_time`, 20 s: radio silent and back at the
+  start SF, ADCS off and its filter restarted, an image in progress lost, commands fail;
+  then safe mode until you command another mode, ADCS detumble; the on-board schedule is
+  lost, stored images and the downlink queue survive).
+* Faults are truth only: in GROUND view you see their effects (no torque, odd gyro rates,
+  no beacons, a cold battery ...), not the switches. LOG: *faults* filter for inject /
+  clear, and the consequences show as normal events (deploy burn failed, MPPT no output,
+  heater stuck, radio back on).
+
+### Phase 12
+
+* **PASSES** page (top bar): the last 30 passes with packets sent / lost / re-sent, PER,
+  best margin, max Faraday, worst polarization loss; click one for its margins and SF,
+  polarization angle (geometry + Faraday), lost packets, receive branch and path terms
+  over time; *SUMMARY CSV* and *PASS n CSV* export. Kept in memory (lost on restart).
+* **Ground view**: polarization dial under the readouts (Yagi H, and V with dual_linear;
+  received wave solid, geometry dashed, Faraday as the red arc; active branch bold).
+* **Satellite view**: *GHOST* chip = the estimated attitude drawn translucent in the true
+  body frame, with a 3-sigma cone on its +Z; the ATTITUDE box shows the estimator status,
+  its true error and its own sigma.
+* **Navball** in manual ADCS mode (Satellite and Camera views): orbit frame seen along +Z
+  (centre mark), up = body +Y; sky away from the Earth; PRO / RETRO, NML / ANML, RAD+ /
+  NADIR, SUN, GS. Settings can hide it.
+* **COARSE n s** badge in the top bar while the coarse time step is active.
+* **POWER** page: live power-flow diagram (cells -> MPPTs or curtailed -> bus or MPPT loss
+  -> loads / battery; discharge shows as a source).
+* **RESEARCH**: *orbit at beta angle* in NEW RUN (beta at the mission epoch, day or night
+  side; LTAN preview); a POWER MARGIN PER ORBIT line (excess = harvested - consumed per
+  full orbit, mean and worst; curtailed energy per orbit); new summary metrics: packets,
+  PER, polarization loss, Faraday, receive branch share, knowledge error (sun / eclipse /
+  p90 / max after the first fix), sun-aided time; plots gain curtailed power and knowledge
+  error.
+* **Inspector**: click a section title to fold it (remembered per browser); the ⤒ button
+  on a parameter pins it to a PINNED section at the top (remembered).
+* **ADCS sensors**: `adcs.css_axes` takes any 1-12 signed axes (`+X,-X,+Y,-Y,+Z,-Z`);
+  `adcs.css` lists them in that order. Magnetometer errors: `mag_bias` (hard iron),
+  `mag_bias_rand` (random, drawn at start), `mag_scale` (per axis), `mag_misalign`,
+  `mag_res` (quantisation).
+* **Link**: `gs.rf.atm_loss` is now the zenith value (0.05 dB, ITU-R P.676 ~0.04 at
+  435 MHz) scaled by the slant path through `atm_height`; `iono.scint_margin` is the
+  zenith value scaled by the ionospheric slant factor to the power `iono.scint_exp` (0.5).
+* **Camera check** at every capture (camera entity, groups sensor / exposure / scene /
+  check): boresight on the Earth, Sun elevation at that point, auto (or manual) ISO and
+  shutter from the scene luminance, smear in pixels from the image motion (body rate and
+  ground motion) x shutter / IFOV, Sun in the field of view. Result on the image record,
+  in the LOG and in the image gallery. Captures are never blocked.
+
+### Phase 13
+
+* **Inspector bar** (fixed, opaque): TRUTH / GROUND, a search box (any entity, by id or
+  name; Esc clears), ≡ compact (no descriptions; hover a parameter for them), ↺ reset the
+  shown entity's modified parameters to default, ⤓ save them as the new defaults: the
+  value is written into `config/satellite.yaml` / `mission.yaml` in place (comments and
+  `# ASSUMED` kept), checked by re-reading the file before it is replaced.
+* **Parameter categories**: every parameter sits in a colour-coded category (the
+  `config/inspector.yaml` sections, then the YAML groups; optional `desc:` for the folded
+  keywords). Folded categories show their keywords; the first is open by default; the
+  fold state is remembered. Sliders only on the ADCS control / manual / tuning knobs.
+* **Time**: the red **0** step pauses (replaces RUN / PAUSE); the active warp step turns
+  violet while the coarse time step is on (hover explains); ACH is now WARP; the UI
+  borders turn red while paused. The day / night badge is now a bar of the current
+  orbit from the ascending node (orange sunlit, blue shadow, 5-minute ticks, marker =
+  the satellite).
+* **Logs**: SAT LOG = the satellite (modes, commands uplinked / executed, images, downlink,
+  power, heaters, ADCS, alarms, passes, eclipses); SIM LOG = the simulator side (mission
+  start, saves, warp / pause / skip, parameter edits and defaults, fault injection,
+  commands queued from the UI, server warnings).
+* **Systems**: the SOLAR PANELS header shows the sum of the panels; an OBC heater row.
+* **OBC heater** (`obc.heater_*`, `obc.bleed_*`, default off): 500 mW resistor on the OBC
+  board; *thermostat* (on below `heater_setpoint`), *bleed* (SOC >= 95 % and
+  `eps.p_surplus` >= 250 mW, i.e. power that would otherwise be curtailed or charge a full
+  battery; hysteresis), or *both*. Channel `thermal.obc_heater_on`, load
+  `eps.load_obc_heater.p_batt`.
+* **Estimator rate** `adcs.est_rate` (default 5 Hz, restart): the filter runs at this rate,
+  the controller stays at 1 Hz; the magnetometer is used only in torquer-off windows.
+* **Start**: no logs or images queued at mission start (`radio.q_init_*` = 0).
+* **Faraday** rotation is computed from `iono.pre_aos` (180 s) before AOS.
+* **Graphics**: auroras (Settings > Graphics: on/off and Kp), animated ovals around the
+  geomagnetic poles on the night side, two layers; clouds get procedural detail and a slow
+  drift and cast shadows on the ground in the realistic look. Ground view status box in
+  the corner.
+
+### Phase 14
+
+* **Start menu**: one large window: the title over a live 3D scene (the satellite with its
+  wings open above the Earth's limb), CONTINUE, RESUME AUTOSAVE, NEW MISSION with every
+  field visible (LTAN / BETA picks which row is used), LAUNCH, save and the saved sessions.
+* **Orbit view**: the forecast ground track is coloured (cyan sunlit, blue in Earth's
+  shadow, pink = the next pass, also on the 3D orbit, with a NEXT PASS label); FOOTPRINT
+  chip: the camera's field of view on the ground, the boresight and a marker where each
+  image was taken (green = camera check ok, amber = flagged); SAA chip: South Atlantic
+  Anomaly outline (approximate, display only) and an SAA row in the ORBIT box.
+* **Satellite view**: thruster plume particles instead of the flash; solar cells catch
+  the Sun (glint); lens flare when the Sun is in or near the view.
+* **Ground view**: the pass after the current one, dashed (violet) with its AOS time.
+* **Systems**: last-orbit sparklines per row (power coloured, temperature grey); they fill
+  as the simulation runs. Settings > Layout turns them off; while on, the left bar is at
+  least 320 px wide.
+
+### Phase 15
+
+* **Thermal**: internal radiation is now exact, sigma eps (Ti^4 - Tj^4) between each face's
+  inner side and the internal nodes (its conductance is recomputed from the node
+  temperatures every step); `thermal.rad_t_ref` is gone.
+* **Saves** carry a fingerprint of the telemetry / parameter layout; a save from another
+  version is refused with a message instead of loading into a mismatched state.
+* **Top bar**: MET before UTC, the 1x step marked as the real-time default, the day / night
+  bar without the minutes text; a skip to AOS (PASSES tab) ends at 1x.
+* **Settings** regrouped (Time, Layout, Earth and sky, Satellite view); removed what the
+  toolbars already do (bars, names, ghost, realistic / map, clouds); new: action at AOS
+  (keep / 1x / pause), pause on a new red alarm, lens flare, thruster plume.
+* **Map look**: the atmosphere glow is brightest at the surface and fades into space;
+  borders and coastlines are vector lines (sharp at any zoom).
+* **Navball** bottom right in the Satellite and Camera views (the boxes there move up);
+  cyan arrow / arc = where the nose is turning (body rate, roll as an arc), orange = angular
+  acceleration from the magnetorquers.
+
+### Phase 16
+
+* **Systems list**: two lines per row (name; state, aux text, alarm and injected-fault flags),
+  larger sparklines (temperature red where outside the operating range), new **E ORBIT**
+  column: energy over the last orbit in mWh (EPS running window: `eps.e_orbit_load`,
+  `eps.e_orbit_panel`, `eps.e_orbit_batt`). The antenna sits under the radio (italic, no
+  power line). Negative numbers are orange; alarms stay red. With sparklines on the left bar
+  is at least 350 px wide.
+* **Twilight**: orange band along the terminator and an orange limb (map and realistic looks);
+  the sunlight on the satellite turns orange in penumbra.
+* **Camera view**: picture box bottom right (status, storage, SMALL / LARGE), navball above it,
+  deadzone box bottom left. **Satellite view**: navball just above the colour legend.
+* ID / NAME moved to the inspector bar; LIVE tab highlighted; the left bar hide / show tab sits
+  on its edge at mid height.
+* **Thruster**: a short zinc-coloured (blue-green-white) cathode flash and a few sparks on each
+  actual pulse, nothing between pulses.
+
+### Phase 17
+
+* The inspector's hide / show tab sits on its edge at mid height, like the left bar's.
+* Navball centred at the bottom of the Satellite and Camera views; its readout shows only the
+  body rate (the +Z elevation / heading text is gone). Camera view: the manual helper sits
+  middle left.
+* Start menu, settings and a new full-screen toggle sit at the foot of the left bar next to the
+  name; while the left bar is hidden (or on another page) they show in the top bar instead.
+
+### Phase 18
+
+* Status boxes (Orbit, Satellite, Ground, Camera, deadzone, rate gadget, navball): every number
+  has a fixed right-aligned slot (`Fixed.tsx`), so signs and extra digits no longer shift values.
+* Camera status box: live ISO (auto / manual), shutter, exposure (EV against a correct one),
+  smear and the Sun elevation at the target, from `GET /api/camera/now` (same check as at
+  capture); amber when outside the limits. The ground-station gallery no longer shows the check.
+
+### Phase 19
+
+* Systems list back to one line per row; the state column (right) shows FAULT (injected fault,
+  truth view) or WARN (temperature outside its operating limits) before ACT / STBY / OFF.
+  Sparkline temperature is amber near and red outside the limits. Energy column in joules
+  (J/ORB); summary shows ORBIT BUDGET (available generation × period) and ORBIT USAGE (J).
+* Top bar: the SUNLIT / UMBRA badge is gone; the day / night bar writes DAY and NIGHT on its
+  segments. No more night tint of the bars and boxes.
+* View options are a vertical list in the top-right corner of the viewport (the Camera view's
+  rate gadget sits under it). Navball readout removed; the navball is centred.
+
+### Phase 20
+
+* Ground rotator split into its own module (`modules/rotator.py`) stepped at 5 Hz, following
+  the satellite direction extrapolated between the 1 Hz ground-station samples; comms reads
+  its position. Ground view: animated Yagi (azimuth from above, elevation from the side),
+  bottom left; the gallery shows only the last three images on the ground.
+* View options reordered (look, view camera, overlay, X-ray, magnetic field, ADCS ghost,
+  component icons); clouds moved to Settings; FOLLOW SAT turns off on a right-button drag.
+* Earth: night side follows the Ambient setting, dimmer twilight, dimmer borders; the
+  atmosphere's colour is taken at the limb point (orange at sunrise / sunset from orbit).
+* Inspector: floppy save icon; truth / ground moved to Settings (to be reworked).
+
+### Phase 21
+
+* Thruster override PROGRADE (`vat.manual = prograde`): fires continuously like ON, but each
+  charge cycle starts only while cos(+Z, orbital velocity) >= `vat.prograde_cos` (0.9), checked
+  before charging; while waiting it draws no charging power (`ops.vat_state` = waiting).
+* Thruster telemetry (Orbit effect): `ops.orbit_speed`, `ops.orbit_apogee` (phase 23: highest
+  distance from the Earth's centre over the last orbit minus the mean radius 6371 km), `ops.vat_apogee_gain`
+  (sum of the apogee jump at each pulse, drag not included), `ops.vat_energy` (J drawn).
+
+### Phase 22
+
+* Start menu: logo lettering in Orbitron (bundled, `@fontsource/orbitron`, OFL) with the three
+  bars, no subtitle line; the hero satellite rebuilds once the front-plate texture has loaded.
+* Dimmer twilight band on the Earth; deployment timer 15 min (`sc.deploy_timer`).
+
+### Phase 24
+
+* Textures found by name stem in any format / size (`spacecoffee_sim/textures.py`); the day
+  map is now `assets/Daylight_topo_8192x4096.avif` (1.75 MB instead of 11.2 MB; the original
+  JPG can stay, it is no longer used).
+* **export.bat** (`scripts/export_zip.py`): builds `export/SpaceCoffee-1_Simulator_<date>.zip`
+  with only the current frontend bundle and, per texture, the file the app uses.
+
+### Phase 25: ADCS modes and parameter sweeps
+
+* **New ADCS modes** (`adcs.mode`, also as `adcs.detumble_next`):
+  * **field_point**: camera Z+ along the magnetic field line, roll about it free. It is
+    controllable everywhere (it only needs rotations across the field). `adcs.fp_direction`
+    *down* picks the sense that looks below the horizon; over Poland that is ~24° from nadir.
+    Near the magnetic equator the field line crosses the horizontal and the camera turns over
+    (~5 min to re-acquire, logged). 6-orbit check from a tumble: 1.3° median, 85 % of the time
+    under 10°.
+  * **cartwheel**: body Y on the orbit normal (`cw_side`), spinning at `cw_rate` (2°/s) relative
+    to the orbit frame, so the camera passes nadir every 360/`cw_rate` s. 3.5° median.
+  * **sun_spin**: face `ss_face` (−Z) to the Sun, spinning about Z (the major axis) at `ss_rate`.
+    For charging / safe mode. 0.5° median.
+  * One law for all three: commanded rate = feed-forward + spin + `ax_gain` × pointing error,
+    tracked with `ax_tau` and gyroscopic compensation, projected across the field.
+* **Hold controllers** (`adcs.controller`, experimental, classic stays the default):
+  *soft* = low-gain PD + bleed + integral (`soft_*`): ~0.1° without disturbances, but the modelled
+  aero torque (CP 3 mm off the CoM) and the 10 % residual dipole push it off;
+  *predictive* = time-varying LQR planned on the predicted field along the next ~1.5 orbits
+  (`lqr_*`, optional torque observer `lqr_obs_tau`), falls back to the soft law beyond 45°.
+  Neither holds level_hold over whole orbits with the default disturbances; the
+  sweeps below are the way to find out how small the CP offset / residual dipole must be.
+  `adcs.recover_time` (off by default) hands classic / field_aware to the soft law after that long
+  outside the capture cone.
+* **RESEARCH → SWEEPS**: add parameters (type part of a name), each with min / max / steps in display
+  units (enum and bool parameters run through all options; vectors one component at a time, e.g.
+  `att.cp[1]`). One baseline run plus one run per value, every other parameter at the current
+  setting. The estimate (runs × length, time per run, total on N workers) is measured on this
+  machine. Runs go in parallel (*workers*: auto = cores − 1); *pause live, all cores* pauses the live
+  sim for the sweep and resumes it afterwards. Results: parameters ranked by how much they move the
+  outputs, the most sensitive outputs, and per parameter the outputs it moves most with a small
+  plot each (impact = spread over the sweep / baseline value). `impacts.csv` to download. Stored in
+  `runs/sweeps/` (summaries only).
+
+### Phase 25 (2): auto attitude mode, available solar power, sweep picker
+
+* **auto** (`adcs.mode`, also as `detumble_next`): changes through the orbit, one task at a time,
+  each held only within a tolerance cone and with one rotation left free (no error builds up about it):
+  * *pass* (from `auto_pass_lead`, 5 min, before AOS to LOS): antenna X along the ground station
+    Yagi's element (horizontal, square to the line of sight; `gs.rf.roll`), cone `auto_pass_cone`
+    25°, roll about X turns the camera as far down as it goes (`auto_pass_camera`). Faraday ignored.
+  * *thrust* (`auto_thrust` on, outside passes, sunlit, charge above `auto_thrust_soc`): +Z within
+    `auto_thrust_cone` (15°) of prograde, roll free. With `vat.manual` = auto the thruster fires
+    'prograde only' with that cone as the gate.
+  * *cruise* (otherwise): antenna level, camera tilted so the horizon sits at the edge of a 110°
+    view (`auto_view_half`: 12.5° from nadir at 525 km), heading free; 'upside down' (camera above
+    the horizon) is kept if the satellite is already that way (`auto_upside_ok`).
+  * Sun: may pass through the camera axis; if it stays within `auto_sun_keepout` longer than
+    `auto_sun_dwell` the target turns away, or thrusting pauses. Channel `adcs.auto_task`.
+  * 15-orbit checks (3 seeds, everything on): cruise camera error ~12° median (level_hold drifts to
+    130°+); pass fade in view 0.7–7.5 dB median (level_hold 3.7 dB, p90 19 dB); thrust within 15°
+    ~25–30 % of the thrust time. `auto_gain` / `auto_pass_gain` are good sweep candidates.
+* **Available solar power**: `eps.panel_*.p_avail`, `eps.mppt_*.p_avail`, `eps.p_bus_avail`,
+  `eps.e_orbit_panel_avail` = what the cells could give before curtailment. The Systems list (SOLAR
+  PANELS power and orbit energy), the panel inspector and the satellite view's power overlay show it,
+  with 'used' next to it when the battery is full.
+* **Sweep picker**: the parameter box is a dropdown (▾ to browse everything, grouped by entity),
+  searchable by id, natural name, entity or description; chosen parameters show their natural name
+  and full description.
+
+### Phase 25 (3): level_hold heading band, spin-along-the-field escape
+
+* **level_hold heading band** (`adcs.level_heading_band`, default ±40°, classic controller): antenna
+  level and camera pitch are held, the camera heading floats up to the band either side of
+  along-track (0 = full 3-axis hold as before). 6-orbit sweep: 87° median with no band, 25° at ±40°,
+  7–11° at ±70–90°, but link capacity falls as the band widens (693 → 294 kB/day at ±90°).
+* **Spin along the field line** (any mode): after `adcs.spin_b_time` (120 s) spinning about the field line
+  faster than `adcs.spin_b_warn` (0.5°/s), the torquers switch off and the satellite coasts until the
+  spin is 45° off the field line (or 40 min), then control removes it. LOG warning, stage *spin escape*,
+  channel `adcs.spin_along_b`. auto and the banded level_hold also use the field-line bleed
+  (`fa_bleed`, capped at `slew_rate`).
+* Sweeps: vector parameters can be swept as a whole with `[*]` (e.g. `att.res_dipole[*]`); the new modes
+  count as pointing modes in research runs.
+* Findings so far: doc "SpaceCoffee-1 ADCS: what magnetorquer-only control can and can't do".
+
+### Phase 25 (4): presentation graphics, 4K still, launch cinematic
+
+* **Settings > Graphics**: model edges on/off, bloom (with strength), Sun shadows on the satellite,
+  reflections (Satellite view: a cube map of the Earth, Sun and stars refreshed every second),
+  maximum anisotropic filtering (GPU limit instead of 8x), ocean brightness (1–4x, default 2x) and
+  sun glint. Water is found in the shader from the day texture's colour (blue-dominant and dark), so
+  any Blue Marble works; ice, clouds and land are left as they are. Blue Marble oceans are near black,
+  so the slider adds light scattered in the water (blue) rather than only scaling the texture.
+* Camera field of view (`camera.fov_h`) is now 110° (was 50°), matching the real lens.
+
+### Phase 25 (5): presentation polish
+
+* **Cinematic**: longer rideshare adapter with a stack of flat satellites at the bottom (gold release bars),
+  more bolted satellites (gold, copper and silver MLI, dish, booms, panels) and a cube adapter on top.
+  The PocketQube deployer is a 6 x 1 rail (magenta star plate, gold rail, faceted black shroud, end door
+  with a brass release actuator and wiring) on the cube's side, rail across the stack, door away from the
+  Earth. SpaceCoffee-1 is the second PocketQube: #1 and SC-1 leave together, #1 a little faster, the
+  rest stay. Slower ejections, less tumble. The ending pulls back to a whole-Earth view like the Orbit
+  view, fades to black and fades into the live view.
+* **Start menu**: settings and fullscreen buttons top right; **▲ WITH CINEMATIC** next to LAUNCH (the new
+  mission waits, paused, during the 90 s, then starts); the hero follows the graphics settings.
+* **Earth (realistic)**: blue-white atmospheric haze over the whole disc (Settings > Atmospheric haze),
+  weaker twilight band; the map look's twilight is a little stronger.
+* **Interface**: Settings is a wide two-row panel with colour-coded sections; bloom strength range halved
+  (default 10 %); MODE moved from the top bar to the Systems bar; time controls no longer clipped;
+  ☰ ⚙ ⛶ bigger and equal.
+
+### Phase 25 (6)
+
+* Cinematic: SpaceCoffee-1 sits first in the pod (front face towards the door; the camera looks in as
+  the door opens), then two more PocketQubes follow, each later and slower (0.20, 0.17, 0.15 m/s), so the
+  gaps only grow; three stay. Pod wiring removed. New ground track with coastlines, and a pull-back that
+  passes over the sun glint. White Sun and bloom (all views). Sun glint a little weaker.
+* Satellite model: the front texture is on the +Z face only (the thin PCB edges take its edge colour).
+* Orbit view: SC-1 marker is a pictogram (body, two wings at 45 degrees, antenna) with the label clear of
+  it; the same icon sits after "SPACECOFFEE-1 SIM" at the foot of the left bar.
+* Cinematic (84 s): the Earth now turns the right way (the stack flies forward); the camera follows a
+  smooth spline through its keys (no stops); the opening starts on the stage's shaded side and sweeps
+  over it; SpaceCoffee-1 sits on the rails (bottom plate level with the others) and leaves slower
+  (0.14 m/s, then 0.12 and 0.10 m/s); the "on its own" shots are shorter and keep SC-1 and the stack in
+  frame; the pull-back tilts up to keep the horizon, passes the sun glint and ends with the terminator
+  vertical.
+* Cinematic: no spin in the zoom-out (the camera orbits slowly, ~95 degrees over 15 s, to the pull-back side
+  while SC-1 drifts away, then zooms straight out; the final roll is spread over the whole pull, at most
+  ~13 deg/s anywhere); glossier materials (clear-coated paint with panel seams, rivets and mottling,
+  polished metal, cover glass on the cells, SC-1 too); four forward RCS pods with puffs through the
+  payload sequence.
+* Cinematic ending: the last frame is planned from the Sun and the Earth's rotation: whole Earth with
+  north up (Europe and Africa), centre ~72 degrees of longitude from the subsolar point; the camera rolls
+  to north-up slowly over the zoom-out.
+* Start menu hero: the satellite spins over the terminator, the low Sun behind the camera (glossy faces
+  flash as they turn), the day side below and the night side with Europe's city lights (realistic look,
+  night texture) towards the horizon. Front face (+Z) is clear-coated (glossy) in every view.
+* SC-1 icon redrawn after the team's sketch: square body, wings at 45 degrees from the top corners, the
+  tape antenna as a long line through the middle, the lens below it.
+* Reflections no longer pick up the stars (they showed as sharp dots on glossy faces): hidden during the
+  environment-map capture in the Satellite view, the start menu and the cinematic.
+* Settings > Capture and show: **Menu view angle** (camera orbits the satellite, default -15 degrees = to
+  the left) and **Menu orbit position** (the satellite along its track; positive = further into the night).
+
+### Phase 25 (7): high-resolution Earth maps
+
+* Day: `assets/world.topo.bathy.*` (Blue Marble NG with topography and bathymetry), night:
+  `assets/dnb_land_ocean_ice.*` (Black Marble city lights over land, ocean and ice). The old
+  `Daylight_topo*` / `BlackMarble*` files are only used if these are missing.
+* Two sizes of each: the smallest file (e.g. 3600 x 1800) for the Orbit view and as the first paint
+  everywhere; the largest (21600 x 10800) for the close-up views (Satellite, Camera, start menu,
+  cinematic), swapped in once loaded. Settings > Texture resolution caps the day map (2k / 4k / 8k /
+  16k, default 16k, about 0.7 GB of video memory); the night map stops at 8k. Decoding and resizing
+  run off the main thread (createImageBitmap).
+* **📷 4K STILL** (Settings): a 3840 x 2160 PNG of the current 3D view without the interface, same centre
+  and vertical framing (wider sides).
+* **▶ LAUNCH CINEMATIC** (start menu and Settings): 90 s, starting just before second-stage cutoff with
+  the fairing gone. Generic stage, vacuum plume, rideshare adapter (separation stack with gold bars,
+  ribbed cone, faceted column with CubeSat dispensers, a microsat on top) and a 6-slot PocketQube pod;
+  SpaceCoffee-1 (stowed, from the current parameters) is pushed out with a small tip-off rate.
+  SKIP (top right) or Esc leaves it. Bloom, shadows and reflections are always on in the cinematic.
+
+### Phase 25 (8): tiled Earth for close-ups
+
+* **Settings > Earth and Sky > Tiled Earth (close-ups)** (on by default) streams the Earth from a
+  quadtree of 512 x 512 AVIF tiles in `assets/tiles/` (`manifest.json`, `day/{z}/{x}/{y}.avif`,
+  `night/{z}/{x}/{y}.avif`; level z has 2^(z+1) x 2^z tiles, x = 0 at 180° W, y = 0 at the north
+  edge). Levels up to the manifest's `base` exist everywhere; deeper tiles only where listed in
+  `extra`. Day tiles come from world.topo 500 m, night from Black Marble 2016 500 m.
+* Used by the Satellite and Camera views, the start menu hero and the cinematic (one shared cache,
+  about 110 tiles); the Orbit view keeps the 3600 x 1800 maps. Only tiles facing the camera and in
+  view are drawn, split when a texel would be larger than about 1.25 screen pixels. A missing tile
+  shows the nearest coarser one stretched over its area. Night tiles past level 1 load only where it
+  is night.
+* Level cap by time warp: below 100x level 6, up to 1000x level 4, faster level 3. A view rendering
+  behind another (the live view behind the start menu) stays at level 2.
+* Off, or with no `assets/tiles/manifest.json`: the classic single-texture Earth, from
+  `assets/earth_day*` (e.g. `earth_day_16k.avif`) and `assets/earth_night*` (`earth_night_8k.avif`),
+  falling back to the world.topo / Black Marble files. The Settings readout shows the tile state, tiles
+  on the GPU (approximate MB), loads in flight and the current level cap.
+* `/tiles/{path}` serves the tile folder; `scripts/export_zip.py` includes it when the manifest exists.
+
+### Phase 25 (9): polish
+
+* Cinematic: the AlbaPod is a matte 3D-printed shell with ribs, an X-braced door with a latch, "ALBAPOD V3" on
+  the spine and "albaorbital" on the sides; the mounting plate is muted, shinier crimson anodizing. More detail
+  on the payload adapter (bolt rings, harnesses with clamps, connectors); the gold foil no longer sparkles.
+  The camera rolls 180 degrees for the deployment shots (lettering upright), follows SC-1 0.4 s sooner, and the
+  pull-back is slow while the stack is in view, then fast to the whole Earth.
+  **Settings > Cinematic orbit position** moves the stack along its orbit (ground and Sun move together).
+* Earth: weaker, less orange terminator (map and realistic); darker night side in the map look; no auroras in
+  the map look; auroras and city lights dimmer; stronger cloud shadows; two cloud decks (bright upper, darker
+  lower with occasional lightning at night). **Night Earth** slider (night-side ground); Ambient now lights
+  the satellite only. Smaller GLIWICE label.
+* Interface: start menu button top left, settings and full screen top right next to QUIT (always visible);
+  settings half transparent and closed by a click outside; translucent bars dim and blur what is behind
+  them; SC-1 tab icon.
+
+### Phase 25 (10): cinematic
+
+* Vacuum plume: a fan almost 180 degrees wide that fades within a couple of metres, a short bright core,
+  weaker bell glow. RCS firings are bursts of gas clouds that shoot out, swell and fade.
+* Camera: one sweep from ahead of the stack round the AlbaPod to its door, with the 180-degree roll spread
+  over it; after SC-1 leaves, the camera passes over it to the stack's side and the view tilts up to the
+  horizon (no roll back). The pull-back is slower while the stack is in view; the stack stays visible to
+  several km and fades out (3-9 km).
+* Bloom in the cinematic follows Settings (Bloom on/off and strength). Reflections are weaker and no longer
+  refresh during the pull-back. The cube adapter is satin with panel seams, bolt rows and small fittings.
+  The pull-back carries the camera's up from frame to frame (no sudden rolls) and ends lower on the globe.
+* **⚙** next to SKIP opens Settings over the cinematic; it pauses while they are open (Esc closes them).
+  Orbit position, clouds, stars and the Earth sliders apply live.
+
+### Phase 25 (11): cinematic and lighting
+
+* Cinematic (89 s): engine cutoff at 12.1 s; status LEDs (steady and blinking) on the satellites, the adapter
+  and the pod; a redder pod plate; camera on a C2 spline with smootherstep easing (no jerk at keys); one long
+  pull-back that speeds up as the stack shrinks and decelerates slowly onto the Earth, with a slow orbit and
+  roll at the end. Orbit position -100 to +100 degrees.
+* Sunrise / sunset (Satellite and Camera views, cinematic): when the Sun is just above or behind the limb,
+  the sunlight and the Sun turn orange and the limb towards it glows orange.
+* The Sun's glow (and the lens flare) goes out when the Earth or the satellite is in front of it.
+* Fix: the cloud layer wraps in longitude (a white strip along the 180-degree meridian is gone).
+
+### Phase 25 (12): smooth warp, night oceans, graphics presets
+
+* Smooth motion at any warp (lib/pose.ts): a display clock that runs at the warp rate and is steered gently
+  towards the snapshots (no back-and-forth at each one); the orbit is propagated (RK4 with J2) from the last
+  orbit state instead of a 30 s Taylor step, and a new state is blended in over ~0.3 s; GMST comes from the
+  display time with the backend's formula.
+* Night Earth also lifts the oceans (a faint light-blue wash, stronger on water) in both looks.
+* **Settings > Graphics: LOW / MEDIUM / HIGH** set the costly options (tiled Earth, texture size, clouds,
+  auroras, bloom, shadows, reflections, filtering, lens flare); the highlighted one matches the current settings.
+
+### Phase 25 (13): overlays, tile backup, stars
+
+* Satellite view: **VECTORS** (below COMPONENT ICONS; on by default): off leaves only the satellite. The navball is see-through with translucent bars (markers and arrows stay opaque). COMPONENT ICONS also covers the battery heater mark (a drawn heater pictogram). Edge tabs are taller with bigger arrows; picking an entity in the tree or the Systems list shows the inspector if it was hidden.
+* Tiled Earth: everything above the horizon stays loaded 1-3 levels below full detail (horizon backup),
+  wherever the camera points; GPU cache 120 / 220 / 350 tiles by Texture resolution (4k / 8k / 16k), and
+  tiles leaving the GPU stay decoded in RAM (+150) for a quick return.
+* Stars fade out towards the Earth's limb (through the atmosphere) and are weaker in sunlight.
+
 ## Repository layout
 
 ```
@@ -296,6 +803,9 @@ tests/test_sanity.py    sanity cases;  scripts/ws_check.py  WebSocket check
 ```
 
 ## Not handled (known simplifications)
+
+* Camera check: scene luminance from a flat albedo and sin(Sun elevation), no
+  atmosphere, clouds or vignetting; smear ignores rotation about the boresight.
 
 * Time: UTC treated as uniform (no leap seconds), UT1 = TT = UTC; ECI is a
   J2000-like frame without precession/nutation; no polar motion.

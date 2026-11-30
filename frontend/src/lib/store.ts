@@ -6,7 +6,7 @@ import type { Channel, Entity, OpsState, Param, ParamValue, SchemaMsg, ServerMsg
 
 const HISTORY = 20000; // state frames kept for the strip chart (float32 per channel)
 
-export type Page = "live" | "params" | "research" | "adcs" | "report" | "calibration";
+export type Page = "live" | "params" | "research" | "adcs" | "report" | "passes" | "calibration";
 
 /** User settings (Settings menu), persisted in localStorage. */
 export interface Settings {
@@ -21,16 +21,36 @@ export interface Settings {
   realistic: boolean; // phase 5: realistic Earth textures (orbit, satellite, camera views)
   clouds: boolean; // cloud layer in the realistic look
   // phase 7 graphics
-  ambient: number; earthshine: number; moon: boolean; atmosphere: boolean; stars: boolean; texRes: number; stateIcons: boolean;
+  ambient: number; nightEarth: number; earthshine: number; moon: boolean; atmosphere: boolean; stars: boolean; texRes: number; stateIcons: boolean; viewIcons: boolean;
   sunshine: number; manualRate: number; // phase 8: sunlight strength, manual rate command deg/s
   satStable: boolean; // phase 6: satellite view camera fixed in the orbit frame (satellite rotates)
   barOpacity: number; // phase 5: 0 = opaque bars; 0.2 / 0.5 / 0.7 = translucent bars over a full-size viewport
+  ghost: boolean; // phase 12: estimated-attitude ghost in the satellite view
+  navball: boolean; // phase 12: navball in manual ADCS mode
+  inspCompact: boolean; // phase 13: inspector without descriptions (hover shows them)
+  aurora: boolean; auroraKp: number; // phase 13: aurora layer and geomagnetic activity (Kp 0..9)
+  showSaa: boolean; showFootprint: boolean; // phase 14: orbit view overlays
+  sparklines: boolean; // phase 14: last-orbit sparklines in the Systems list
+  aosAction: "none" | "1x" | "pause"; pauseOnAlarm: boolean; // phase 15: time behaviour
+  lensFlare: boolean; plume: boolean; // phase 15: satellite view effects
+  // phase 25: presentation graphics
+  edges: boolean; bloom: boolean; bloomStrength: number; shadows: boolean; reflections: boolean; anisoMax: boolean;
+  oceanGain: number; sunGlint: boolean; haze: number;
+  heroAngle: number; heroOrbit: number; cineOrbit: number; // phase 25: start menu view (deg)
+  tiledEarth: boolean; // phase 25: tiled Earth in the close-up views (off = the classic single maps)
+  cleanSat: boolean; // phase 25: satellite view without overlays (vectors, arcs, axes, labels)
 }
 export const DEFAULT_SETTINGS: Settings = {
   uiScale: 1, telemetryFirst: true, smooth: true, showHud: true,
   leftW: 270, rightW: 350, bottomH: 230, showLeft: true, showRight: true, showBottom: true,
   rateFull: 5, linkFx: true, realistic: false, clouds: true, barOpacity: 0, satStable: false, sunshine: 1, manualRate: 2,
-  ambient: 1, earthshine: 1, moon: true, atmosphere: true, stars: true, texRes: 8192, stateIcons: true,
+  ambient: 1, nightEarth: 1, earthshine: 1, moon: true, atmosphere: true, stars: true, texRes: 16384, stateIcons: true, viewIcons: true,
+  ghost: true, navball: true, inspCompact: false, aurora: true, auroraKp: 3,
+  showSaa: true, showFootprint: true, sparklines: true,
+  aosAction: "none", pauseOnAlarm: false, lensFlare: true, plume: true,
+  edges: true, bloom: false, bloomStrength: 0.1, shadows: false, reflections: false, anisoMax: false,
+  oceanGain: 2, sunGlint: true, haze: 1,
+  heroAngle: -15, heroOrbit: 0, cineOrbit: 0, tiledEarth: true, cleanSat: false,
 };
 export type Overlay = "none" | "temp" | "power" | "illum" | "heat";
 const LS = "sc1.ui.";
@@ -69,6 +89,9 @@ export interface Store {
   selHighlight: boolean; // phase 8
   quit: boolean; // phase 8: simulator stopped
   menuOpen: boolean; // phase 7 start menu
+  cinematic: boolean; // phase 25: launch cinematic playing
+  cineResume: boolean; // phase 25: un-pause the simulation when the cinematic ends (Launch with cinematic)
+  fadeIn: number; // phase 25: counter: fade from black into the live view
   skipping: string | null; // phase 7: time skip in progress (text)
   view: string; // phase 6: active centre view (orbit | satellite | ground | camera)
   tempAbsolute: boolean; // temperature overlay: colour by each part's limits instead of current min..max
@@ -102,6 +125,9 @@ export const store: Store = {
   tempAbsolute: false,
   view: "orbit",
   menuOpen: true,
+  cinematic: false,
+  cineResume: false,
+  fadeIn: 0,
   selHighlight: true,
   quit: false,
   skipping: null,
@@ -144,6 +170,11 @@ export function select(id: string) {
   store.selHighlight = true;
   emit();
 }
+/** phase 25: select from the lists (entity tree, Systems): also shows the inspector if it is hidden */
+export function selectAndShow(id: string) {
+  select(id);
+  if (!store.settings.showRight) setSettings({ showRight: true });
+}
 /** phase 8: click on empty space: drop the 3D highlight, keep the inspector selection */
 export function clearHighlight() {
   if (!store.selHighlight) return;
@@ -165,7 +196,7 @@ export function setChartChannels(ids: string[]) {
   save("chart", ids);
   emit();
 }
-export function setUi(patch: Partial<Pick<Store, "naming" | "page" | "overlay" | "xray" | "fieldLines" | "bottomTall" | "view" | "menuOpen" | "skipping" | "quit">>) {
+export function setUi(patch: Partial<Pick<Store, "naming" | "page" | "overlay" | "xray" | "fieldLines" | "bottomTall" | "view" | "menuOpen" | "skipping" | "quit" | "cinematic" | "cineResume" | "fadeIn">>) {
   Object.assign(store, patch);
   if (patch.naming) save("naming", patch.naming);
   if (patch.bottomTall !== undefined) save("bottomTall", patch.bottomTall);

@@ -2,13 +2,14 @@
 // rim), compass, elevation rings, the current/next pass track, the satellite,
 // the Sun, the Yagi pointing direction with its beam cone, and readouts.
 import { useEffect, useRef, useState } from "react";
+import Fixed from "./Fixed";
 import { rest, store, tm1, useVersion } from "../lib/store";
 import { DEG, fmtDur, fmtNum, fmtUtc } from "../lib/format";
 import { levelClass, levelOf } from "../lib/alarms";
 import type { Pass } from "../lib/types";
 import { DownlinkItems, Gallery } from "./Downlink";
 
-interface Sky { t: number; pass: (Pass & { track: [number, number, number][] }) | null; next: Pass | null; sun: { az: number; el: number } | null }
+interface Sky { t: number; pass: (Pass & { track: [number, number, number][] }) | null; next: (Pass & { track?: [number, number, number][] }) | null; sun: { az: number; el: number } | null }
 
 export default function GroundView() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -79,6 +80,24 @@ export default function GroundView() {
       g.textAlign = "left"; g.textBaseline = "alphabetic";
       const s = skyRef.current;
       const t = store.state?.t ?? 0;
+      // phase 14: the pass after this one, dashed
+      if (s?.next?.track?.length) {
+        const tr = s.next.track;
+        g.save();
+        g.setLineDash([6, 5]); g.lineWidth = 1.5; g.strokeStyle = "rgba(217,140,255,0.75)";
+        g.beginPath();
+        let started = false;
+        for (let i = 0; i < tr.length; i++) {
+          if (tr[i][2] < -0.09) { started = false; continue; }
+          const [x, y] = xy(tr[i][1], tr[i][2]);
+          if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y);
+        }
+        g.stroke();
+        g.restore();
+        const [x, y] = xy(s.next.aos_az, me);
+        g.fillStyle = "#d98cff"; g.font = "10px ui-monospace, monospace";
+        g.fillText(`NEXT ${fmtUtc(s.next.aos, false)} max ${(s.next.max_el * DEG).toFixed(0)}°`, x + 6, y + 12);
+      }
       // pass track
       if (s?.pass) {
         const tr = s.pass.track;
@@ -169,6 +188,7 @@ export default function GroundView() {
     <div className="groundview">
       <canvas ref={ref} />
       <GroundHud sky={sky} />
+      <RotatorAnim />
       <div className="gv-right"><div className="pgroup-name">DOWNLINK</div><DownlinkItems max={4} /><Gallery /></div>
     </div>
   );
@@ -195,15 +215,115 @@ function GroundHud({ sky }: { sky: Sky | null }) {
       <Row k="ROT SPEED" v={`${(tm1("comms.rot_az_rate") * DEG).toFixed(1)} / ${(tm1("comms.rot_el_rate") * DEG).toFixed(1)} °/s`} />
       <Row k="POINT ERR" v={`${(tm1("comms.point_err") * DEG).toFixed(1)}°`} />
       {p && <Row k="PASS" v={`${fmtUtc(p.aos, false)}–${fmtUtc(p.los, false)} max ${(p.max_el * DEG).toFixed(0)}°`} />}
+      {store.channels.has("comms.pol_angle_deg") && <PolDial />}
       <div className="hud-legend">
         <span><i style={{ background: "#5ad1e6" }} />PASS TRACK</span>
         <span><i style={{ background: "#ffb347" }} />YAGI + BEAM</span>
         <span><i style={{ background: "#ffd27a" }} />SUN</span>
+        <span><i style={{ background: "#d98cff" }} />NEXT PASS</span>
       </div>
     </div>
   );
 }
 
 function Row({ k, v, cls = "" }: { k: string; v: string; cls?: string }) {
-  return <div className="hud-row"><span>{k}</span><b className={"num " + cls}>{v}</b></div>;
+  return <div className="hud-row"><span>{k}</span><b className={"num " + cls}><Fixed id={"gs-" + k} text={v} /></b></div>;
+}
+
+/** Phase 12: polarization dial. The Yagi elements (H, and V with dual_linear), the received
+ *  wave's polarization (geometry + Faraday, solid), the geometric part alone (dashed) and the
+ *  Faraday rotation between them (arc). The active receive branch is drawn bold. */
+function PolDial() {
+  const R = 46, C = 56;
+  const tot = tm1("comms.pol_angle_deg"), geo = tm1("comms.pol_geom_deg"), far = tm1("comms.faraday_deg");
+  const rx = String(store.params.get("gs.rf.pol_rx")?.value ?? "single_linear");
+  const branch = store.channels.get("comms.dl.branch")?.enum?.[Math.round(tm1("comms.dl.branch"))] ?? "single";
+  const inView = tm1("gs.in_view") > 0.5;
+  const line = (ang: number, r: number) => {
+    const c = Math.cos(ang), s = Math.sin(ang);
+    return { x1: C - r * c, y1: C + r * s, x2: C + r * c, y2: C - r * s };
+  };
+  // Faraday arc from the geometric angle by the (wrapped to +-90 deg) rotation
+  const fw = ((far * DEG + 90) % 180 + 180) % 180 - 90;
+  const a0 = geo, a1 = geo + fw / DEG, ra = R * 0.62;
+  const pt = (a: number) => `${C + ra * Math.cos(a)},${C - ra * Math.sin(a)}`;
+  const arc = `M${pt(a0)} A${ra},${ra} 0 0 ${fw > 0 ? 0 : 1} ${pt(a1)}`;
+  const hOn = rx === "single_linear" || branch === "H", vOn = branch === "V";
+  return (
+    <div className="pol-dial" title="Polarization at the ground station: Yagi elements (H, V), received wave (solid green), geometry only (dashed), Faraday rotation (red arc)">
+      <svg width={C * 2} height={C * 2}>
+        <circle cx={C} cy={C} r={R} className="pd-ring" />
+        {rx === "circular" && <circle cx={C} cy={C} r={R - 6} className="pd-circ" />}
+        {rx !== "circular" && <line {...line(0, R)} className={"pd-el" + (hOn ? " on" : "")} />}
+        {rx === "dual_linear" && <line {...line(Math.PI / 2, R)} className={"pd-el" + (vOn ? " on" : "")} />}
+        {inView && <>
+          <line {...line(geo, R - 4)} className="pd-geo" />
+          <path d={arc} className="pd-far" />
+          <line {...line(tot, R - 4)} className="pd-wave" />
+        </>}
+        <text x={C + R + 1} y={C + 3} className="pd-lbl">H</text>
+        {rx === "dual_linear" && <text x={C - 3} y={C - R - 2} className="pd-lbl">V</text>}
+      </svg>
+      <div className="pd-txt">
+        <div>POL <b className="num"><Fixed id="pd-pol" text={inView ? `${(tot * DEG).toFixed(0)}°` : "—"} /></b></div>
+        <div>GEOM <b className="num"><Fixed id="pd-geo" text={inView ? `${(geo * DEG).toFixed(0)}°` : "—"} /></b></div>
+        <div>FARADAY <b className="num"><Fixed id="pd-far" text={`${(far * DEG).toFixed(0)}°`} /></b></div>
+        <div>LOSS <b className="num"><Fixed id="pd-loss" text={inView ? `${tm1("comms.pol_loss").toFixed(1)} dB` : "—"} /></b></div>
+        <div>RX <b>{rx === "dual_linear" ? `dual · ${branch}` : rx.replace("_linear", "")}</b></div>
+      </div>
+    </div>
+  );
+}
+
+/** phase 20: the Yagi on its rotator, animated: azimuth seen from above (north up, the
+ *  satellite's azimuth as a dot) and elevation seen from the side (the satellite's
+ *  elevation as a dot). Driven by comms.rot_az / rot_el, stepped at 5 Hz. */
+function RotatorAnim() {
+  useVersion();
+  const raz = tm1("comms.rot_az") * DEG, rel = tm1("comms.rot_el") * DEG;
+  const saz = tm1("gs.az") * DEG, sel = tm1("gs.el") * DEG;
+  const inView = tm1("gs.in_view") > 0.5;
+  const st = store.channels.get("comms.rot_state")?.enum?.[Math.round(tm1("comms.rot_state"))] ?? "";
+  if (!isFinite(raz) || !isFinite(rel)) return null;
+  const R = 44, C = 52;
+  const pol = (deg: number, r: number) => [C + r * Math.sin(deg / DEG), C - r * Math.cos(deg / DEG)];
+  // a small Yagi pictogram pointing up (boom + elements), rotated to the azimuth
+  const yagi = (
+    <g transform={`rotate(${raz} ${C} ${C})`}>
+      <line x1={C} y1={C + 10} x2={C} y2={C - 34} className="ra-boom" />
+      {[-30, -22, -14, -6, 2].map((y, i) => <line key={i} x1={C - (i === 4 ? 11 : 8 - i)} y1={C + y} x2={C + (i === 4 ? 11 : 8 - i)} y2={C + y} className="ra-el" />)}
+      <polygon points={`${C - 4},${C - 34} ${C + 4},${C - 34} ${C},${C - 41}`} className="ra-tip" />
+    </g>
+  );
+  const [sx, sy] = pol(saz, R * (1 - Math.max(0, sel) / 90));
+  // elevation, side view: pivot bottom-left, boom raised by rel
+  const EX = 14, EY = 92, L = 70;
+  const ex = EX + L * Math.cos(rel / DEG), ey = EY - L * Math.sin(rel / DEG);
+  const tx = EX + (L + 8) * Math.cos(Math.max(0, sel) / DEG), ty = EY - (L + 8) * Math.sin(Math.max(0, sel) / DEG);
+  return (
+    <div className="rot-anim" title={`Rotator ${st}: azimuth ${raz.toFixed(0)}°, elevation ${rel.toFixed(0)}° (updated at 5 Hz). Dots: the satellite.`}>
+      <svg width={C * 2} height={C * 2}>
+        <circle cx={C} cy={C} r={R} className="ra-ring" />
+        <circle cx={C} cy={C} r={R * 2 / 3} className="ra-grid" /><circle cx={C} cy={C} r={R / 3} className="ra-grid" />
+        {["N", "E", "S", "W"].map((n, i) => { const [x, y] = pol(i * 90, R + 6); return <text key={n} x={x} y={y + 3} className="ra-lbl" textAnchor="middle">{n}</text>; })}
+        {inView && <circle cx={sx} cy={sy} r={3.5} className="ra-sat" />}
+        {yagi}
+        <circle cx={C} cy={C} r={3} className="ra-hub" />
+      </svg>
+      <svg width={96} height={C * 2}>
+        <path d={`M${EX},${EY} L${EX + L + 6},${EY} A${L + 6},${L + 6} 0 0 0 ${EX},${EY - L - 6} Z`} className="ra-ring" />
+        <line x1={EX} y1={EY} x2={EX + (L + 6) * Math.cos(Math.PI / 4)} y2={EY - (L + 6) * Math.sin(Math.PI / 4)} className="ra-grid" />
+        {inView && <circle cx={tx} cy={ty} r={3.5} className="ra-sat" />}
+        <line x1={EX} y1={EY} x2={ex} y2={ey} className="ra-boom" />
+        {[0.3, 0.5, 0.7, 0.9].map((f, i) => {
+          const px = EX + L * f * Math.cos(rel / DEG), py = EY - L * f * Math.sin(rel / DEG);
+          const nx = -Math.sin(rel / DEG) * 6, ny = -Math.cos(rel / DEG) * 6;
+          return <line key={i} x1={px - nx} y1={py - ny} x2={px + nx} y2={py + ny} className="ra-el" />;
+        })}
+        <circle cx={EX} cy={EY} r={3} className="ra-hub" />
+        <text x={EX + 2} y={EY + 10} className="ra-lbl">EL {rel.toFixed(0)}°</text>
+      </svg>
+      <div className="ra-txt mono">AZ {raz.toFixed(0).padStart(3, "\u2007")}° · {st}</div>
+    </div>
+  );
 }
