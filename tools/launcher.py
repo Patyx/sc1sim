@@ -1,12 +1,13 @@
 """SpaceCoffee-1 simulator launcher (phase 27): one place for setup, run, build and export on
 Windows, macOS and Linux. The setup / run / build / export scripts (.bat, .sh, .command) only
-find or fetch uv and then start this file with it:
+find or fetch uv and then start this file with it (phase 27b: they all live in tools/; the
+main folder keeps the SC1-Sim shortcut, which setup makes on Windows):
 
-    uv run --no-project --python 3.12 launcher.py <command> [options]
+    uv run --no-project --python 3.12 tools/launcher.py <command> [options]
 
 Commands
-  setup    Python environment (.venv, pinned by uv.lock) + map tiles. Safe to run again: it
-           repairs and updates.
+  setup    Python environment (.venv, pinned by uv.lock) + map tiles + (Windows) the SC1-Sim
+           shortcut in the main folder. Safe to run again: it repairs and updates.
   run      Start the simulator and open the browser when the server answers.
            Options: --port N (default 8000; the next free port if it is taken),
            --no-browser, --paused. Output also goes to logs/run-<date>.txt.
@@ -34,7 +35,10 @@ import webbrowser
 import zipfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+TOOLS = Path(__file__).resolve().parent         # tools/: these scripts, pyproject.toml, uv.lock
+ROOT = TOOLS.parent                              # the simulator folder
+os.environ["UV_PROJECT_ENVIRONMENT"] = str(ROOT / ".venv")   # .venv stays in the main folder
+SHORTCUT = ROOT / "SC1-Sim.lnk"
 TILES = ROOT / "assets" / "tiles"
 TILES_SPEC = ROOT / "assets" / "tiles.json"      # url, sha256, version of the release download
 LOGS = ROOT / "logs"
@@ -85,7 +89,7 @@ def venv_python() -> Path:
 def sync(quiet: bool) -> None:
     """uv sync: creates or updates .venv to match uv.lock (a no-op in a fraction of a second
     when nothing changed, and offline-safe then)."""
-    cmd = [uv(), "sync", "--frozen", "--project", str(ROOT)]
+    cmd = [uv(), "sync", "--frozen", "--project", str(TOOLS)]
     if quiet:
         cmd.append("--quiet")
     r = subprocess.run(cmd, cwd=ROOT)
@@ -169,20 +173,43 @@ def get_tiles(force: bool = False) -> bool:
 # ---- commands ------------------------------------------------------------------------------
 def cmd_setup(a) -> None:
     print(_c("1", "SpaceCoffee-1 simulator: setup") + f"  ({ROOT})\n")
-    step(1, 3, "Python " + open(ROOT / ".python-version").read().strip() + " and packages (uv) ...")
+    n = 4 if os.name == "nt" else 3
+    step(1, n, "Python " + (TOOLS / ".python-version").read_text().strip() + " and packages (uv) ...")
     sync(quiet=False)
     ok(f"environment ready: {venv_python().relative_to(ROOT)}")
-    step(2, 3, "Map tiles for the tiled Earth ...")
+    step(2, n, "Map tiles for the tiled Earth ...")
     if a.no_tiles:
         ok("skipped (--no-tiles)")
     else:
         get_tiles()
-    step(3, 3, "Checking the build ...")
+    step(3, n, "Checking the build ...")
     if (ROOT / "frontend" / "dist" / "index.html").is_file():
         ok("frontend build present")
     else:
         warn("frontend/dist is missing: run build (needs Node.js) before run.")
-    print(_c("1;32", "\nSetup finished.") + " Start the simulator with run.bat / run.sh (Mac: Run.command).")
+    if os.name == "nt":
+        step(4, n, "SC1-Sim shortcut in the main folder ...")
+        if make_shortcut():
+            ok(f"{SHORTCUT.name} -> tools\\run.bat")
+    print(_c("1;32", "\nSetup finished.") + " Start the simulator with " +
+          ("the SC1-Sim shortcut." if os.name == "nt" else "SC1-Sim.command (Mac) or ./SC1-Sim.sh (Linux)."))
+
+
+def make_shortcut(quiet: bool = False) -> bool:
+    """Windows: SC1-Sim.lnk in the main folder -> tools\\run.bat, with the SC-1 icon. Shortcuts
+    hold absolute paths, so it is re-made by setup, and by run when the folder has moved."""
+    q = lambda p: str(p).replace("'", "''")
+    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q(SHORTCUT)}');"
+          f"$s.TargetPath='{q(TOOLS / 'run.bat')}';$s.WorkingDirectory='{q(TOOLS)}';"
+          f"$s.IconLocation='{q(TOOLS / 'sc1sim.ico')},0';$s.Description='SpaceCoffee-1 simulator';$s.Save()")
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not SHORTCUT.exists():
+        if not quiet:
+            warn("could not create the shortcut; start with tools\\run.bat instead.")
+        return False
+    (ROOT / ".venv" / ".sc1-shortcut").write_text(str(ROOT), "utf-8")
+    return True
 
 
 def port_free(port: int) -> bool:
@@ -216,6 +243,10 @@ def cmd_run(a) -> None:
         cmd_setup(argparse.Namespace(no_tiles=False))
         print()
     sync(quiet=True)                     # picks up updated packages after a new version
+    if os.name == "nt":                  # the folder was moved or copied: point the shortcut here again
+        mark = ROOT / ".venv" / ".sc1-shortcut"
+        if not SHORTCUT.exists() or not mark.exists() or mark.read_text("utf-8") != str(ROOT):
+            make_shortcut(quiet=True)
     if not (ROOT / "frontend" / "dist" / "index.html").is_file():
         fail("frontend/dist is missing.", "Run build (needs Node.js 18+) first.")
     port = a.port
@@ -298,7 +329,7 @@ def cmd_export(a) -> None:
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "export_zip.py")] + a.rest, cwd=ROOT)
     if r.returncode != 0:
         fail("export failed.")
-    print(_c("1;32", "\nDone.") + " Copy the zip from export/; on the other computer unzip it and run setup.")
+    print(_c("1;32", "\nDone.") + " Copy the zip from export/; on the other computer unzip it and run tools/setup.")
 
 
 def cmd_tiles(a) -> None:
@@ -312,7 +343,7 @@ def cmd_clean(a) -> None:
         if p.exists():
             shutil.rmtree(p, ignore_errors=True)
             ok(f"removed {d}")
-    print("Run setup to install again. (Saves, runs and assets are kept.)")
+    print("Run tools/setup to install again. (Saves, runs and assets are kept.)")
 
 
 def main() -> None:

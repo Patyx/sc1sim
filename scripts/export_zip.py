@@ -3,14 +3,14 @@
     python scripts/export_zip.py [output.zip]
 
 Default output: export/SpaceCoffee-1_Simulator_<YYYY-MM-DD>.zip, one top-level folder
-"SpaceCoffee-1 Simulator". On the other computer: unzip, run setup, then run (.bat on Windows,
-.sh on Linux, .command on macOS).
+"SpaceCoffee-1 Simulator". On the other computer: unzip, run tools/setup (.bat on Windows,
+.sh on Linux, .command on macOS), then start with the SC1-Sim shortcut / launcher.
 
 Included: the code, config, docs, tests, scripts, the .bat files, the frontend sources and
 the CURRENT built frontend only (frontend/dist/assets keeps old bundles from earlier builds;
 only the files reachable from dist/index.html are packed), the satellite model folder and,
 per texture, only the file the app would use (spacecoffee_sim/textures.py).
-Left out: .venv, node_modules, .git, __pycache__ / .pytest_cache, saves, runs, calibration,
+Left out: .venv, .tools, logs, the SC1-Sim.lnk shortcut, node_modules, .git, __pycache__ / .pytest_cache, saves, runs, calibration,
 export, and any other file in assets/ (backups, datasheets, unused texture versions).
 Standard library only.
 """
@@ -27,12 +27,10 @@ sys.path.insert(0, str(ROOT))
 from spacecoffee_sim import textures  # noqa: E402  (stdlib only)
 
 TOP = "SpaceCoffee-1 Simulator"
-INCLUDE_DIRS = ("spacecoffee_sim", "config", "docs", "tests", "scripts", "presets")
-INCLUDE_FILES = ("README.md", "requirements.txt", ".gitignore", ".gitattributes",
-                 # phase 27: uv launcher + wrappers for Windows, Linux and macOS
-                 "launcher.py", "pyproject.toml", "uv.lock", ".python-version",
-                 "setup.bat", "run.bat", "build.bat", "export.bat",
-                 "setup.sh", "run.sh", "build.sh", "export.sh", "Setup.command", "Run.command")
+INCLUDE_DIRS = ("spacecoffee_sim", "config", "docs", "tests", "scripts", "presets", "tools")
+INCLUDE_FILES = ("README.md", ".gitignore", ".gitattributes",
+                 # phase 27b: the main folder keeps only the launchers; everything else is in tools/
+                 "SC1-Sim.command", "SC1-Sim.sh")
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".git", ".venv", "venv"}
 SKIP_SUFFIX = {".pyc", ".pyo"}
 

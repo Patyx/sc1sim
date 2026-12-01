@@ -3,6 +3,7 @@ rem SpaceCoffee-1 simulator (phase 27): find uv and set SC1_UV for the calling s
 rem Order: .tools\uv.exe in this folder, then uv on PATH; else fetch uv into .tools (once,
 rem about 20 MB, nothing installed system-wide and PATH unchanged). The Python that uv
 rem downloads when needed also stays in .tools\python, so deleting the folder removes everything.
+rem (phase 27b: this file is in tools\; .tools and .venv stay in the main folder)
 for %%I in ("%~dp0..") do set "SC1_ROOT=%%~fI"
 set "UV_PYTHON_INSTALL_DIR=%SC1_ROOT%\.tools\python"
 set "UV_LINK_MODE=copy"

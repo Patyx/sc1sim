@@ -6,27 +6,34 @@ deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
 ## Install and run (Windows, macOS, Linux)
 
+Start with the **SC1-Sim** launcher in the main folder; the first start also runs setup.
+Everything else is in `tools/`.
+
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Setup (once; again to repair or update) | `setup.bat` | `./setup.sh` | `Setup.command` |
-| Start (browser opens when ready) | `run.bat` | `./run.sh` | `Run.command` |
-| Rebuild the interface (Node.js 18+) | `build.bat` | `./build.sh` | `./build.sh` |
-| Portable zip in `export/` | `export.bat` | `./export.sh` | `./export.sh` |
+| Start (browser opens when ready) | `SC1-Sim` shortcut (made by setup) or `tools\run.bat` | `./SC1-Sim.sh` | `SC1-Sim.command` |
+| Setup (first time on a new PC; again to repair or update) | `tools\setup.bat` | `tools/setup.sh` | `tools/Setup.command` |
+| Rebuild the interface (Node.js 18+) | `tools\build.bat` | `tools/build.sh` | `tools/build.sh` |
+| Portable zip in `export/` | `tools\export.bat` | `tools/export.sh` | `tools/export.sh` |
+
+On Windows the `SC1-Sim` shortcut (with the SC-1 icon) is made by setup, because shortcuts
+hold absolute paths: on a new copy run `tools\setup.bat` once; if the folder is moved, the
+next start from `tools\run.bat` points the shortcut at the new place.
 
 Setup needs internet the first time. It uses [uv](https://docs.astral.sh/uv/): the scripts use
 uv if it is installed, otherwise fetch it into `.tools/` (nothing system-wide, PATH unchanged).
 uv then provides Python 3.12 (an installed one, or a private copy in `.tools/python`) and
-creates `.venv` with the exact package versions in `uv.lock`. Setup also downloads the
-tiled-Earth imagery (56 MB, GitHub release `tiles-v1`, checksum in `assets/tiles.json`) into
+creates `.venv` with the exact package versions in `tools/uv.lock`. Setup also downloads the
+tiled-Earth imagery (56 MB, GitHub release `textures`, checksum in `assets/tiles.json`) into
 `assets/tiles`; without it the classic Earth maps are used. Each start checks the packages
 against `uv.lock` (instant when nothing changed), uses the next free port if 8000 is taken,
 and writes its output to `logs/run-<date>.txt` (last 10 kept).
 
-All the logic is in `launcher.py` (`setup`, `run [--port N] [--no-browser] [--paused]`,
+All the logic is in `tools/launcher.py` (`setup`, `run [--port N] [--no-browser] [--paused]`,
 `build`, `export`, `tiles [--force]`, `clean`); the script files only find or fetch uv.
 macOS: a downloaded copy may need right-click > Open on the `.command` files the first time
-(or `chmod +x *.command *.sh`). Linux needs `curl` or `wget` for the first setup.
-`requirements.txt` stays for plain pip (`python -m pip install -r requirements.txt`).
+(or `chmod +x SC1-Sim.command tools/*.sh tools/*.command`). Linux needs `curl` or `wget` for
+the first setup. `tools/requirements.txt` stays for plain pip.
 
 Node.js is **not** needed to run: the built frontend is committed in `frontend/dist`.
 

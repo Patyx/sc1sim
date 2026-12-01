@@ -27,3 +27,5 @@ logs/
 assets/tiles/
 assets/tiles.new/
 assets/tiles-*.zip
+# phase 27b: Windows shortcut, made by setup on each PC (it holds absolute paths)
+SC1-Sim.lnk
