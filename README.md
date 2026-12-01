@@ -6,6 +6,20 @@ deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
 ## Install and run (Windows, macOS, Linux)
 
+**Quickest install: one command** (downloads the latest version, sets everything up, makes a shortcut
+and starts the simulator; run it again to update, your saves are kept; no admin rights):
+
+| | |
+|---|---|
+| Windows (PowerShell) | `irm https://github.com/Patyx/sc1sim/raw/main/install.ps1 \| iex` |
+| macOS / Linux (Terminal) | `curl -LsSf https://github.com/Patyx/sc1sim/raw/main/install.sh \| sh` |
+
+It installs into `%LOCALAPPDATA%\Programs\SC1-Sim` (Windows), `~/Applications/SC1-Sim` (macOS) or
+`~/.local/share/sc1-sim` (Linux; `SC1_DIR` to choose another folder). Files fetched this way are not
+marked as downloaded, so Windows Smart App Control does not block the scripts.
+
+**Or from the ZIP** (GitHub, Code, Download ZIP) and the SC1-Sim launcher, as below.
+
 **Windows 11, downloaded ZIP: unblock it before extracting.** On new Windows 11 installs Smart App
 Control blocks `.bat` files that came from the internet: the window flashes and closes, with no message.
 Right-click the ZIP, Properties, tick **Unblock**, OK, then Extract All. (Already extracted: in PowerShell
