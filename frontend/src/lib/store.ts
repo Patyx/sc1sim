@@ -36,7 +36,9 @@ export interface Settings {
   // phase 25: presentation graphics
   edges: boolean; bloom: boolean; bloomStrength: number; shadows: boolean; reflections: boolean; anisoMax: boolean;
   oceanGain: number; sunGlint: boolean; haze: number;
-  heroAngle: number; heroOrbit: number; cineOrbit: number; // phase 25: start menu view (deg)
+  heroAngle: number; heroOrbit: number; cineOrbit: number;
+  cineEdits: Record<string, import("../viewer/cinematic").CineEdit>;   // phase 28: cinematic editor
+  cineEditsVer: number;                                                 // phase 28b: 2 = roll against the horizon // phase 25: start menu view (deg)
   tiledEarth: boolean; // phase 25: tiled Earth in the close-up views (off = the classic single maps)
   cleanSat: boolean; // phase 25: satellite view without overlays (vectors, arcs, axes, labels)
   // phase 26: advanced look (Settings > ADVANCED LOOK); multipliers are 1 = the built-in look
@@ -54,7 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   aosAction: "none", pauseOnAlarm: false, lensFlare: true, plume: true,
   edges: true, bloom: false, bloomStrength: 0.1, shadows: false, reflections: false, anisoMax: false,
   oceanGain: 2, sunGlint: true, haze: 1,
-  heroAngle: -15, heroOrbit: 0, cineOrbit: 0, tiledEarth: true, cleanSat: false,
+  heroAngle: -15, heroOrbit: 0, cineOrbit: 0, cineEdits: {}, cineEditsVer: 2, tiledEarth: true, cleanSat: false,
   camExposureUi: false, oceanMask: true, waterLoose: 0.5, cityLights: 1, twilight: 1, cloudShadow: 1, cloudBright: 1, lightning: true,
   starsNight: 1, starsDay: 0.45, starFade: 1, auroraBright: 1, sunsetGlow: 1, limbStrength: 1,
   bodyColor: "#1c2846", cellGloss: 1, flareStrength: 1, ledBright: 1,

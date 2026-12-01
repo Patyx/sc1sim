@@ -844,6 +844,23 @@ yourself.
   past 45 deg (classic, seed 3: p90 75, 7 excursions); prograde / retrograde median 9-16, p90 32-39, max 52-79, 1-2
   excursions past 45 deg per 3 orbits, mostly with the needed rotation inside the field deadzone at high latitude
   (classic: median 93-126 deg, did not hold). Auto (reference): median 9, p90 18, max 24.
+* Phase 28: cinematic. After separation the camera stays with SC-1 (~0.6 m, backing off slowly, SC-1 near
+  the centre): the keys that ride with SC-1 now have their own spline, blended in over 2.5 s (one spline
+  through them and the fixed pod keys overshot, swinging the view ~30 deg towards the stack). Camera key
+  editor (the ✎ button next to the cinematic's ⚙): pick one of the 13 named keys (jumps there, paused),
+  scrub or play, and set its roll, FOV, time and camera / look-at offsets; changes show live and are kept in
+  Settings (`cineEdits`; edited keys marked). Copy JSON copies them (to bake into the defaults), Reset all /
+  reset key go back to the design. `window.__cine` exposes the player for tests.
+* Phase 28b: the editor edits of 1 Dec 2026 are the built-in defaults (`CINE_DEFAULT_EDITS`; Settings edits
+  override per key). Roll rework: the hidden 180-degree roll over the pod and the turn back to world up are
+  gone; the roll is one curve through the keys' rolls, measured against the level horizon where the horizon
+  is in the frame, carried without twist (up vector transported frame to frame, precomputed every 0.1 s, so
+  seeking works) where it is not. It only turns one way (a key that would turn back is taken a full turn
+  further), at most 45 deg/s, monotone cubic (no overshoot); keys without a roll carry it on, and the view
+  comes back level where the horizon returns. Checked over 0-89 s: the view never turns back (largest rate
+  13 deg/s). The pull-back no longer tilts up to the horizon (the pan at ~72 s). The gold (copper MLI)
+  satellite on the cube: parabolic dish with feed horn on three struts and a gimbal (was a black cap), tape
+  seams, radiator, star tracker with baffle, sun sensors, thrusters, separation ring, connector panel and harness.
 
 ## Repository layout
 

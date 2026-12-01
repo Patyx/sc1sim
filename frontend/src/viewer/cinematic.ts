@@ -698,9 +698,69 @@ function stageAndAdapter(hatches: Hatch[]) {
   onCube(sv, V(1, 0, 0), V(0, 1, 0));
   const cu = new THREE.Group();
   cu.add(box(0.3, 0.18, 0.3, MLI_CU, 0, 0.09, 0));
-  const dish = new THREE.Mesh(new THREE.SphereGeometry(0.11, 32, 12, 0, Math.PI * 2, 0, 0.6), M.black);
-  dish.position.y = 0.17; cu.add(dish);
-  cu.add(cyl(0.004, 0.004, 0.1, M.alu, 0.23, 8));
+  // phase 28b: details. Separation ring and base frame
+  cu.add(cyl(0.11, 0.11, 0.012, M.alu, -0.004, 40), box(0.31, 0.008, 0.31, M.anod, 0, 0.004, 0));
+  // aluminium tape over the blanket seams: vertical edges, top rim, and a horizontal seam on each side
+  for (const [x, z] of [[0.15, 0.15], [-0.15, 0.15], [-0.15, -0.15], [0.15, -0.15]]) cu.add(box(0.014, 0.182, 0.014, M.alu, x, 0.09, z));
+  for (const sx of [-1, 1]) {
+    cu.add(box(0.302, 0.01, 0.006, M.alu, 0, 0.178, sx * 0.15), box(0.006, 0.01, 0.302, M.alu, sx * 0.15, 0.178, 0));
+    cu.add(box(0.3, 0.004, 0.003, M.alu, 0, 0.1, sx * 0.1515), box(0.003, 0.004, 0.3, M.alu, sx * 0.1515, 0.07, 0));
+  }
+  // white radiator panel (+x side) with its bolt heads
+  cu.add(box(0.004, 0.11, 0.2, M.offwhite, 0.152, 0.085, 0));
+  for (const [y, z] of [[0.035, -0.09], [0.035, 0.09], [0.135, -0.09], [0.135, 0.09]]) cu.add(cyl(0.004, 0.004, 0.004, M.alu, 0, 8).rotateZ(Math.PI / 2).translateY(-0.155).translateX(y).translateZ(z));
+  // star tracker on the top corner: bracket, body, tilted sun baffle with a black inside
+  const stt = new THREE.Group();
+  stt.add(box(0.05, 0.012, 0.05, M.anod, 0, 0.006, 0), box(0.036, 0.04, 0.036, M.anod, 0, 0.032, 0));
+  const baffle = cyl(0.024, 0.016, 0.06, M.alu, 0.075, 24, true);
+  const bIn = cyl(0.023, 0.015, 0.059, M.dark, 0.075, 24, true); bIn.scale.set(0.98, 1, 0.98);
+  stt.add(baffle, bIn, cyl(0.016, 0.016, 0.004, M.black, 0.047, 20));
+  stt.rotation.set(0.45, 0, -0.35); stt.position.set(-0.1, 0.18, -0.1);
+  cu.add(stt);
+  // coarse sun sensors (two top corners) and a magnetometer boom stub
+  for (const [x, z] of [[0.115, -0.115], [-0.115, 0.115]]) {
+    cu.add(box(0.022, 0.008, 0.022, M.anod, x, 0.184, z));
+    const g = box(0.012, 0.0015, 0.012, M.carbon, x, 0.1888, z); cu.add(g);
+  }
+  cu.add(box(0.07, 0.006, 0.006, M.alu, -0.18, 0.15, 0.06), box(0.012, 0.012, 0.012, M.anod, -0.218, 0.15, 0.06));
+  // four cold-gas thruster nozzles on the bottom corners, canted out
+  for (const [x, z] of [[0.13, 0.13], [-0.13, 0.13], [-0.13, -0.13], [0.13, -0.13]]) {
+    const n = cyl(0.004, 0.009, 0.018, M.alu, 0, 12, true);
+    n.position.set(x, 0.02, z); n.rotation.set(-Math.sign(z) * 0.5, 0, Math.sign(x) * 0.5);
+    cu.add(n, cyl(0.006, 0.006, 0.008, M.brass, 0.012, 10).translateX(x).translateZ(z));
+  }
+  // connector panel (-z side) with a harness loop
+  cu.add(box(0.08, 0.05, 0.004, M.anod, 0.06, 0.06, -0.152));
+  for (const dx of [-0.025, 0, 0.025]) cu.add(cyl(0.006, 0.006, 0.012, M.alu, 0, 12).rotateX(Math.PI / 2).translateX(0.06 + dx).translateY(-0.158).translateZ(-0.06));
+  const harness = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(0.035, 0.06, -0.164), V(0.0, 0.03, -0.175), V(-0.06, 0.05, -0.17), V(-0.09, 0.11, -0.158)]), 20, 0.004, 6), M.black);
+  cu.add(harness);
+  // high-gain antenna: gimbal post and yoke, parabolic reflector (white front, dark back, rim), feed horn on
+  // three struts (replaces the black spherical cap)
+  const hga = new THREE.Group();
+  hga.add(cyl(0.018, 0.022, 0.03, M.anod, 0.015, 20), cyl(0.008, 0.008, 0.035, M.alu, 0.045, 12));
+  hga.add(box(0.05, 0.008, 0.012, M.anod, 0, 0.064, 0), box(0.006, 0.03, 0.012, M.anod, -0.024, 0.078, 0), box(0.006, 0.03, 0.012, M.anod, 0.024, 0.078, 0));
+  const dR = 0.12, dF = 0.07;                                   // radius, focal length
+  const dProf: THREE.Vector2[] = [];
+  for (let i = 0; i <= 16; i++) { const r = (dR * i) / 16; dProf.push(new THREE.Vector2(Math.max(r, 0.0005), (r * r) / (4 * dF))); }
+  const refl = new THREE.Group();
+  const front = new THREE.Mesh(new THREE.LatheGeometry(dProf, 48), Object.assign(M.offwhite.clone(), { side: THREE.DoubleSide }));
+  const back = new THREE.Mesh(new THREE.LatheGeometry(dProf.map((v) => new THREE.Vector2(v.x, v.y - 0.003)), 48), Object.assign(M.anod.clone(), { side: THREE.DoubleSide }));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(dR, 0.003, 6, 48), M.alu); rim.rotation.x = Math.PI / 2; rim.position.y = (dR * dR) / (4 * dF);
+  refl.add(back, front, rim);
+  for (let k = 0; k < 3; k++) {                               // struts from the rim to the feed at the focus
+    const a = (k * 2 * Math.PI) / 3, pR = V(Math.cos(a) * dR * 0.92, (0.85 * dR * 0.85 * dR) / (4 * dF), Math.sin(a) * dR * 0.92), pF = V(0, dF - 0.012, 0);
+    const len = pR.distanceTo(pF);
+    const st = new THREE.Mesh(new THREE.CylinderGeometry(0.0022, 0.0022, len, 6), M.alu);
+    st.position.copy(pR).add(pF).multiplyScalar(0.5);
+    st.quaternion.setFromUnitVectors(V(0, 1, 0), pF.clone().sub(pR).normalize());
+    refl.add(st);
+  }
+  refl.add(cyl(0.012, 0.007, 0.026, M.gold, dF - 0.01, 16), cyl(0.013, 0.013, 0.004, M.anod, dF + 0.004, 16));   // feed horn
+  refl.position.y = 0.085; refl.rotation.set(0.32, 0, 0.18);
+  hga.add(refl);
+  hga.position.set(0.03, 0.18, 0.02);
+  cu.add(hga);
+  cu.add(cyl(0.004, 0.004, 0.1, M.alu, 0.23, 8).translateX(-0.12).translateZ(0.12));   // UHF whip, moved to a corner
   cu.add(led(0xff3322, 0.13, 0.183, 0.13, 0.9, 0.12), led(0x3399ff, 0.11, 0.183, 0.13));   // phase 25
   onCube(cu, V(-1, 0, 0), V(0, 1, 0));
   // microsat on top: MLI body, folded panels, antenna, separation ring
@@ -858,6 +918,63 @@ class Puffs {
 }
 
 /** phase 25: each faded material's own opacity / transparency (materials are shared between runs) */
+/** phase 28: the camera keys (shot()), named for the cinematic editor. `fixed`: time not editable
+ *  (start, the pull-back start that other timings hang on, end). */
+export const CINE_KEYS: { id: string; t: number; label: string; fixed?: boolean }[] = [
+  { id: "k0", t: 0, label: "Opening: shaded side", fixed: true },
+  { id: "k6", t: 6, label: "Over the stage" },
+  { id: "k11", t: 11.5, label: "Round to the sunlit side" },
+  { id: "k17", t: 17, label: "Stage close-up" },
+  { id: "k24", t: 24, label: "Along the stack" },
+  { id: "k32", t: 32, label: "Ahead of the stack" },
+  { id: "k39", t: 39, label: "In front of the pod" },
+  { id: "k45", t: 45.4, label: "Over the door" },
+  { id: "k47", t: 47.4, label: "Door close-up (release)" },
+  { id: "k51", t: 51.6, label: "Over SC-1" },
+  { id: "k56", t: 56, label: "Following SC-1" },
+  { id: "k66", t: 66, label: "Pull-back starts", fixed: true },
+  { id: "k89", t: 89, label: "End: whole Earth", fixed: true },
+];
+const TAIL_KEY = CINE_KEYS.findIndex((k) => k.id === "k56");   // phase 28: first key that rides with SC-1
+/** roll (deg): the view's roll against a level horizon at that key (positive = the old built-in direction).
+ *  Between keys the roll only ever turns one way (a key that would turn back is taken a full turn further:
+ *  0 after 250 means 360), never faster than ROLL_RATE, without overshoot (monotone cubic). */
+export interface CineEdit { dt?: number; dp?: number[]; dl?: number[]; fov?: number; roll?: number }
+const ROLL_RATE = 45;   // deg/s
+const HORIZON_DIP = 22.6;   // deg below level at 520 km
+/** phase 28b: the camera-key edits made in the editor (1 Dec 2026), now the defaults. The rolls replace the
+ *  hidden ones (180 deg over the pod, then the turn back to world up): one way, 0 -> 360 from 24 to 56 s. */
+export const CINE_DEFAULT_EDITS: Record<string, CineEdit> = {
+  k0: { dp: [1.05, -0.25, 0], dl: [0, -0.05, 0.05] },
+  k6: { fov: 46, dp: [0, 0, -0.1], dl: [1.8, 0, 0] },
+  k11: { fov: 46 },
+  k17: { dp: [2.1, 0, 0] },
+  k24: { dt: -2, roll: 9 },
+  k32: { dt: -0.3, fov: 29, roll: 15 },
+  k39: { roll: 90 },
+  k45: { roll: 150, fov: 29 },
+  k47: { fov: 29 },
+  k51: { dp: [-0.6, 0.05, 0.25], dl: [-0.05, 0.25, -0.05], fov: 24 },
+  k56: { dp: [-0.3, 0.2, 0.4], fov: 34 },
+  k66: { dp: [0, 0, -0.75] },
+};
+/** the edits in force: the user's (Settings) per key, else the defaults */
+export function cineEdit(id: string): CineEdit {
+  return store.settings.cineEdits?.[id] ?? CINE_DEFAULT_EDITS[id] ?? {};
+}
+/** monotone cubic (Fritsch-Carlson): no overshoot between the keys */
+function pchip(T: number[], y: number[], t: number): number {
+  const n = T.length;
+  if (t <= T[0]) return y[0];
+  if (t >= T[n - 1]) return y[n - 1];
+  const h = T.slice(1).map((v, i) => v - T[i]), d = h.map((hi, i) => (y[i + 1] - y[i]) / hi);
+  const m = y.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (3 * (h[i - 1] + h[i])) / ((2 * h[i] + h[i - 1]) / d[i - 1] + (h[i] + 2 * h[i - 1]) / d[i])));
+  let i = 0;
+  while (i < n - 2 && t >= T[i + 1]) i++;
+  const u = (t - T[i]) / h[i], u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * y[i] + (u3 - 2 * u2 + u) * h[i] * m[i] + (-2 * u3 + 3 * u2) * y[i + 1] + (u3 - u2) * h[i] * m[i + 1];
+}
+
 const ORIG = new WeakMap<THREE.Material, { o: number; t: boolean }>();
 
 // phase 25: smootherstep (zero velocity and acceleration at both ends: no jerk where a move starts or stops)
@@ -980,6 +1097,7 @@ export class LaunchCinematic {
     // the last three stay. Tumble starts once a satellite is clear of the door.
     const pod = this.stackObj.pod;
     this.ours = this.ourSat();
+    (window as unknown as { __cine?: LaunchCinematic }).__cine = this;   // phase 28: editor / tests
     // bottom plate on the rails, level with the other PocketQubes' base plates (it used to sit half sunk)
     this.ours.position.copy(pod.slot(0)).add(V(0, this.oursHalfH - 0.004, 0));
     pod.group.add(this.ours);
@@ -1126,7 +1244,7 @@ export class LaunchCinematic {
 
   private ejectPose(e: Ejecta) {
     if (!e.out) return;
-    const s = this.t - e.t0;
+    const s = Math.max(0, this.t - e.t0);   // phase 28: the editor can seek back before the release
     // spring stroke: accelerate over the first 0.12 s, then coast
     const x = s < 0.12 ? (e.v.z * s * s) / 0.24 : e.v.z * (s - 0.06);
     e.obj.position.copy(e.p0).addScaledVector(e.dir, x);
@@ -1138,7 +1256,7 @@ export class LaunchCinematic {
   }
 
   /** camera keyframes: [t, position, look-at, fov]; functions so shots can follow moving objects */
-  private shot(): { p: THREE.Vector3; l: THREE.Vector3; f: number } {
+  private shot(): { p: THREE.Vector3; l: THREE.Vector3; f: number; r: number } {
     const t = this.t;
     const S = this.stackObj.stack;
     void S;
@@ -1158,43 +1276,139 @@ export class LaunchCinematic {
     const dirNow = DIRCAM.clone().applyAxisAngle(V(0, 1, 0), -(yawA + (yawB - yawA) * yawK - yawA));
     dirNow.y = DIRCAM.y + (DIRCAM_B.y - DIRCAM.y) * yawK;
     dirNow.normalize();
+    // phase 28: after separation the camera stays with SC-1 (it used to frame the gap between SC-1 and the
+    // pod, so SC-1 drifted to the edge and the view settled on the stack): aimed just past SC-1 towards the
+    // stack, backing off only slowly as the gap grows, so the stack stays behind it in the frame
     const both = () => {
       const sep = oursW.distanceTo(podC);
-      const mid = podC.clone().lerp(oursW, 0.75);
-      const dist = Math.max(1.2, 1.0 * sep + 1.0);
-      return { p: mid.clone().addScaledVector(dirNow, dist), l: mid.clone().add(V(0, -0.12 * dist, 0)) };   // phase 25: tilted down a little
+      const aim = oursW.clone().lerp(podC, 0.02);
+      const dist = Math.max(0.6, 0.15 * sep + 0.55);
+      return { p: aim.clone().addScaledVector(dirNow, dist), l: aim.clone().add(V(0, -0.03 * dist, 0)) };
     };
-    const K: [number, () => THREE.Vector3, () => THREE.Vector3, number][] = [
+    const K = CINE_KEYS.map((k, j) => [k.t, ...([
       // opening: start on the shaded side behind the stage, sweep over it to the sunlit side
-      [0, () => V(-9.4, 1.2, -5.6), () => V(-3.0, -0.3, 0), 42],
-      [6, () => V(-8.6, 4.6, -0.6), () => V(-2.8, -0.4, 0), 41],
-      [11.5, () => V(-6.2, 2.9, 5.4), () => V(-2.6, -0.5, 0), 40],
-      [17, () => V(-2.2, 2.4, 4.4), () => V(0.3, -0.1, 0), 38],
-      [24, () => V(0.9, 2.6, 3.8), () => V(1.6, 0, 0), 40],
-      [32, () => V(4.6, 2.6, 2.4), () => V(2.3, 0.1, 0), 40],
+      [() => V(-9.4, 1.2, -5.6), () => V(-3.0, -0.3, 0), 42],
+      [() => V(-8.6, 4.6, -0.6), () => V(-2.8, -0.4, 0), 41],
+      [() => V(-6.2, 2.9, 5.4), () => V(-2.6, -0.5, 0), 40],
+      [() => V(-2.2, 2.4, 4.4), () => V(0.3, -0.1, 0), 38],
+      [() => V(0.9, 2.6, 3.8), () => V(1.6, 0, 0), 40],
+      [() => V(4.6, 2.6, 2.4), () => V(2.3, 0.1, 0), 40],
       // phase 25: one sweep from ahead of the stack, round in front of the pod and over its door (the
       // 180-degree roll for upright lettering is spread over the whole sweep, see step())
-      [39, () => podC.clone().add(V(0.9, 0.7, 1.4)), () => podC, 30],
-      [45.4, () => doorW.clone().add(V(0.16, 0.5, 0.5)), () => doorW, 28],   // phase 26: FOV at least 28
-      [47.4, () => doorW.clone().add(V(0.12, 0.4, 0.28)), () => doorW.clone().add(V(0, -0.03, 0)), 28],
+      [() => podC.clone().add(V(0.9, 0.7, 1.4)), () => podC, 30],
+      [() => doorW.clone().add(V(0.16, 0.5, 0.5)), () => doorW, 28],   // phase 26: FOV at least 28
+      [() => doorW.clone().add(V(0.12, 0.4, 0.28)), () => doorW.clone().add(V(0, -0.03, 0)), 28],
       // phase 25: after separation the camera keeps going over SC-1 to the stack's side, the view tilting up
       // from the door to the horizon (no roll back: the camera's up turns to world up on the way)
-      [51.6, () => oursW.clone().add(V(0.1, 0.8, -0.3)), () => oursW, 28],
-      [56, () => both().p, () => both().l, 28],
-      [PULL_T0, () => both().p, () => both().l, 30],
-      [CINE_LEN, () => both().p, () => both().l, 40],
-    ];
+      [() => oursW.clone().add(V(0.1, 0.8, -0.3)), () => oursW, 28],
+      [() => both().p, () => both().l, 28],
+      [() => both().p, () => both().l, 30],
+      [() => both().p, () => both().l, 40],
+    ] as [() => THREE.Vector3, () => THREE.Vector3, number][])[j]] as [number, () => THREE.Vector3, () => THREE.Vector3, number]);
+    // phase 28: Settings edits per key (the cinematic editor): time shift, position and look offsets (m),
+    // FOV and an extra roll about the view axis (deg, its own spline channel; 0 = as designed)
+    const E: Record<string, CineEdit> = Object.fromEntries(CINE_KEYS.map((k) => [k.id, cineEdit(k.id)]));
+    const n = K.length;
+    const T: number[] = [];
+    for (let j = 0; j < n; j++) {
+      const lo = j ? T[j - 1] + 0.3 : -Infinity, hi = j < n - 1 ? K[j + 1][0] - 0.3 : Infinity;
+      T.push(CINE_KEYS[j].fixed ? K[j][0] : Math.min(hi, Math.max(lo, K[j][0] + (E[CINE_KEYS[j].id]?.dt ?? 0))));
+    }
+    const add = (v: THREE.Vector3, d?: number[]) => (d ? v.add(V(d[0] ?? 0, d[1] ?? 0, d[2] ?? 0)) : v);
+    const P = K.map((k, j) => add(k[1](), E[CINE_KEYS[j].id]?.dp)), L = K.map((k, j) => add(k[2](), E[CINE_KEYS[j].id]?.dl));
+    const F = K.map((k, j) => E[CINE_KEYS[j].id]?.fov ?? k[3]), R = K.map((_, j) => E[CINE_KEYS[j].id]?.roll ?? 0);
     // phase 25: C2 cubic spline through the keys (continuous acceleration, so no jerk at the keys; at rest
     // at the start, free at the end). The keys are evaluated now (moving subjects) and the spline is solved
-    // every frame: 14 keys, 7 channels.
-    const n = K.length;
-    const T = K.map((k) => k[0]);
-    const P = K.map((k) => k[1]()), L = K.map((k) => k[2]());
-    const chans: number[][] = [P.map((v) => v.x), P.map((v) => v.y), P.map((v) => v.z), L.map((v) => v.x), L.map((v) => v.y), L.map((v) => v.z), K.map((k) => k[3])];
+    // every frame: 13 keys, 8 channels.
+    const chans: number[][] = [P.map((v) => v.x), P.map((v) => v.y), P.map((v) => v.z), L.map((v) => v.x), L.map((v) => v.y), L.map((v) => v.z), F, R];
     let i = 0;
     while (i < n - 2 && t >= T[i + 1]) i++;
-    const out = chans.map((y) => spline(T, y, i, Math.min(Math.max(t, T[0]), T[n - 1])));
-    return { p: V(out[0], out[1], out[2]), l: V(out[3], out[4], out[5]), f: out[6] };
+    let out = chans.map((y) => spline(T, y, i, Math.min(Math.max(t, T[0]), T[n - 1])));
+    // phase 28: from "Following SC-1" on, the keys ride with SC-1 while the earlier ones stay at the pod: one
+    // spline through both rang (the view swung up to ~30 deg off SC-1, towards the stack). The tail keys get
+    // their own spline, blended in over 2.5 s.
+    const j0 = TAIL_KEY;
+    if (t > T[j0]) {
+      const Tt = T.slice(j0);
+      let it = 0;
+      while (it < Tt.length - 2 && t >= Tt[it + 1]) it++;
+      const tail = chans.map((y) => spline(Tt, y.slice(j0), it, Math.min(t, Tt[Tt.length - 1])));
+      const w = ease((t - T[j0]) / 2.5);
+      out = out.map((v, c) => v + (tail[c] - v) * w);
+    }
+    this.keyT = T;
+    return { p: V(out[0], out[1], out[2]), l: V(out[3], out[4], out[5]), f: out[6], r: out[7] };
+  }
+
+  /** phase 28b: orientation table up to the pull-back, rebuilt when the edits change. Per 0.1 s: the view
+   *  direction, an up vector carried along without twist (so looking straight down never spins the view)
+   *  and the angle from it to the level horizon. The roll is then one explicit curve through the keys'
+   *  rolls (one way only, rate-limited, monotone cubic), measured against the level horizon where the
+   *  horizon is in view and carried smoothly through near-vertical stretches. */
+  private keyT: number[] = CINE_KEYS.map((k) => k.t);
+  private ori: { sig: string; up: THREE.Vector3[]; e: number[]; lam: number[]; kT: number[]; kR: number[]; kPhi: number[]; pT: number[]; pV: number[] } | null = null;
+  private orient() {
+    const sig = JSON.stringify(store.settings.cineEdits ?? {}) + "|" + this.phi;
+    if (this.ori?.sig === sig) return this.ori;
+    const tNow = this.t, oe = this.oursEj!;
+    if (!oe.out) { const t0 = this.t; this.t = oe.t0; this.releaseIfDue(oe); this.t = t0; }   // pose SC-1 at any time
+    const DT = 0.1, N = Math.ceil(PULL_T0 / DT) + 1;
+    const up: THREE.Vector3[] = [], e: number[] = [], lam: number[] = [], F: THREE.Vector3[] = [], VIS: boolean[] = [];
+    const ang = (a: THREE.Vector3, b: THREE.Vector3, f: THREE.Vector3) => Math.atan2(a.clone().cross(b).dot(f), a.dot(b)) * (180 / Math.PI);
+    for (let k = 0; k < N; k++) {
+      this.t = k * DT;
+      this.ejectPose(oe);
+      const sh = this.shot();
+      const f = sh.l.clone().sub(sh.p).normalize();
+      F.push(f);
+      VIS.push((Math.asin(Math.min(1, Math.abs(f.y))) * 180) / Math.PI < HORIZON_DIP + sh.f / 2 - 2);   // horizon in the frame
+      const lev = V(0, 1, 0).addScaledVector(f, -f.y);
+      const u = k ? up[k - 1].clone().addScaledVector(f, -up[k - 1].dot(f)) : lev.clone();
+      up.push(u.lengthSq() > 1e-10 ? u.normalize() : up[k - 1].clone());
+      const ok = lev.lengthSq() > 1e-4;
+      let a = ok ? ang(up[k], lev.normalize(), f) : (k ? e[k - 1] : 0);
+      if (k) a = e[k - 1] + ((((a - e[k - 1]) % 360) + 540) % 360) - 180;   // unwrap
+      e.push(a);
+      const fy = Math.abs(f.y);
+      lam.push(1 - ease((fy - 0.8) / 0.15));   // 1: horizon in view, level against it; 0: near vertical
+    }
+    const at = (arr: number[], t: number) => { const x = Math.min(N - 1.001, t / DT), i = Math.floor(x); return arr[i] + (arr[i + 1] - arr[i]) * (x - i); };
+    // a stretch "without horizon": the horizon is out of the frame for most of it
+    const blind = (a: number, b: number) => { let c = 0, n = 0; for (let k = Math.floor(a / DT); k <= Math.min(N - 1, Math.ceil(b / DT)); k++, n++) if (!VIS[k]) c++; return c > 0.5 * n; };
+    // key rolls r (deg, against the level horizon) and phi = e - r (the turn of the carried up vector that makes
+    // the view level + roll r). Anchors: the first and last key, keys with a roll set, and keys with the
+    // horizon in the frame (no roll set: the roll against the horizon carries on, or the view comes back level
+    // after a stretch without horizon). Other keys are free: the
+    // roll is interpolated across them. The roll only turns one way: a key value that would turn back is taken
+    // a full turn further (the same view), at most ROLL_RATE where the horizon is in the frame, and where it is
+    // not (the view only rotates on the screen) phi only moves one way too.
+    const kT: number[] = [], kR: number[] = [], kPhi: number[] = [];
+    CINE_KEYS.forEach((key, j) => {
+      const tk = this.keyT[j];
+      if (tk > PULL_T0 + 1e-6) return;
+      const set = cineEdit(key.id).roll;
+      const eK = at(e, tk), visK = VIS[Math.round(tk / DT)];
+      const n = kT.length;
+      if (!n) { kT.push(tk); kR.push(set ?? 0); kPhi.push(eK - (set ?? 0)); return; }
+      if (set === undefined && !visK && tk < PULL_T0 - 1e-6) return;          // free key
+      const noHor = blind(kT[n - 1], tk);
+      // no roll set: carry the roll on, but where the horizon comes back into the frame it comes back level
+      let r = set ?? (noHor ? Math.ceil(kR[n - 1] / 360 - 1e-9) * 360 : kR[n - 1]);
+      while (r < kR[n - 1] - 1e-6) r += 360;
+      if (noHor) while (eK - r > kPhi[n - 1] + 1e-6) r += 360;
+      else r = Math.min(r, kR[n - 1] + ROLL_RATE * (tk - kT[n - 1]));
+      kT.push(tk); kR.push(r); kPhi.push(eK - r);
+    });
+    const pT: number[] = [], pV: number[] = [];
+    for (let j = 0; j < kT.length; j++) {
+      pT.push(kT[j]); pV.push(kPhi[j]);
+      if (j < kT.length - 1 && !blind(kT[j], kT[j + 1]))
+        for (let tt = kT[j] + 0.5; tt < kT[j + 1] - 0.25; tt += 0.5) { pT.push(tt); pV.push(at(e, tt) - pchip(kT, kR, tt)); }
+    }
+    this.t = tNow;
+    this.ejectPose(oe);
+    this.ori = { sig, up, e, lam, kT, kR, kPhi, pT, pV };
+    return this.ori;
   }
 
   private loop = (now: number) => {
@@ -1323,17 +1537,19 @@ export class LaunchCinematic {
     // camera (foreground) and the shared rotation for the background layer
     const s = this.shot();
     this.cam.position.copy(s.p);
-    // phase 25: orientation. Up to the door: look-at with world up, plus a roll about the view axis that
-    // grows to 180 degrees over the sweep (32.5-45.6 s), so the lettering reads upright from above. From
-    // 47.4 s: look-at with an explicit up that starts at +z (the rolled view) and turns to world up while
-    // the camera passes over SC-1 and the view tilts towards the horizon (50.6-56.5 s): no roll back.
-    // In between (45.6-47.4 s) the two, ~25 degrees apart, are blended.
-    const qLook = (up: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(s.p, s.l, up));
-    const qRolled = () => qLook(V(0, 1, 0)).multiply(new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), Math.PI * ease((t - 32.5) / (45.6 - 32.5))));
-    const qAfter = () => { const w = (ease((t - 50.6) / (56.5 - 50.6)) * Math.PI) / 2; return qLook(V(0, Math.sin(w), Math.cos(w))); };
-    if (t < 45.6) this.cam.quaternion.copy(qRolled());
-    else if (t < 47.4) this.cam.quaternion.copy(qRolled()).slerp(qAfter(), ease((t - 45.6) / 1.8));
-    else this.cam.quaternion.copy(qAfter());
+    // phase 28b: orientation from the table (see orient()): the twist-free up turned by phi (level horizon +
+    // key roll where the horizon is in view, one way only through near-vertical stretches). Replaces the hidden 180-degree
+    // roll over the pod and the turn back to world up (they rolled one way, then back).
+    {
+      const o = this.orient();
+      const DT = 0.1, x = Math.min(o.up.length - 1.001, Math.max(0, t) / DT), i = Math.floor(x), w = x - i;
+      const f = s.l.clone().sub(s.p).normalize();
+      const up = o.up[i].clone().lerp(o.up[i + 1], w);
+      up.addScaledVector(f, -up.dot(f)).normalize();
+      const phi = pchip(o.pT, o.pV, t);
+      up.applyAxisAngle(f, (phi * Math.PI) / 180);
+      this.cam.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(s.p, s.l, up));
+    }
     this.bgCam.position.set(0, 0, 0);
     let fade = 1;
     this.cam.near = 0.01; this.cam.far = 400;
@@ -1365,21 +1581,9 @@ export class LaunchCinematic {
         this.bgCam.position.sub(C0).applyAxisAngle(V(0, 0, 1).applyQuaternion(qE0), orb).add(C0);
         this.cam.position.copy(this.bgCam.position).multiplyScalar(1000);
       }
-      // horizon-keeping view direction (background frame, km)
-      const C = this.earth.root.position;
-      const toC = C.clone().sub(this.bgCam.position);
-      const D = toC.length();
-      const nad = toC.normalize();
-      const side = dir.clone().negate().addScaledVector(nad, dir.dot(nad)).normalize();   // towards the far limb
-      const alpha = Math.asin(Math.min(1, (RE_KM + 60) / D));
-      const fovR = (s.f * Math.PI) / 180;
-      const beta = Math.max(0, alpha - 0.3 * fovR);
-      const look = nad.clone().multiplyScalar(Math.cos(beta)).addScaledVector(side, Math.sin(beta)).normalize();
-      // phase 25: view direction: at the stack while it shrinks, tilting up to the horizon between 1.5 and
-      // 9 km (while it fades out)
-      const wH = ease(Math.log(dM / 1500) / Math.log(FADE_M1 / 1500));
-      const fF = s.l.clone().sub(this.cam.position).normalize();
-      const fB = fF.lerp(look, wH).normalize();
+      // phase 28b: view direction: at the stack all the way (the tilt up to the horizon between 1.5 and 9 km,
+      // a pan at ~72 s, is gone)
+      const fB = s.l.clone().sub(this.cam.position).normalize();
       // phase 25: up: carried over from the previous frame (only the part across the new view direction),
       // so it never flips when the camera looks straight down; it turns towards the Earth's north at a
       // gentle rate from ~2 s into the pull (north up at the end). This replaces world up, which rolled
@@ -1438,7 +1642,15 @@ export class LaunchCinematic {
     this.cam.updateProjectionMatrix();
   }
 
+  /** phase 28 (editor): jump to time t (s); the scene is rebuilt from t on the next frame */
+  seek(t: number) {
+    this.t = Math.min(CINE_LEN - 0.05, Math.max(0, t));
+    this.pullUp = null;
+    this.envT = -99;
+  }
+
   dispose() {
+    delete (window as unknown as { __cine?: LaunchCinematic }).__cine;
     cancelAnimationFrame(this.raf);
     this.setFade(1);                                       // shared materials: back to opaque for the next run
     this.ro.disconnect();

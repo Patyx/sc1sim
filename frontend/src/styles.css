@@ -963,3 +963,20 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .cam-exp input[type=range], .cam-exp .cam-exp-v { grid-column: 1 / -1; width: 100%; min-width: 0; margin: 0; }
 .cam-exp .cam-exp-v { text-align: center; color: var(--dim); white-space: nowrap; }
 .cam-exp input[type=range]:disabled { opacity: 0.4; }
+
+/* phase 28: cinematic camera key editor */
+.cine-edit-btn { position: absolute; top: 14px; right: 152px; opacity: 0.7; background: rgba(10,14,18,0.45); }
+.cine-edit-btn:hover, .cine-edit-btn.on { opacity: 1; }
+.cine-editor { position: absolute; left: 16px; bottom: 16px; width: 430px; max-height: calc(100vh - 80px); overflow: auto;
+  background: rgba(7,10,12,0.82); border: 1px solid var(--rule); padding: 8px 10px; font-size: 11px; color: #cfd8de; z-index: 5; }
+.cine-editor .ce-head { display: flex; align-items: center; gap: 6px; }
+.cine-editor .ce-head .sp { flex: 1; }
+.cine-editor .ce-scrub { width: 100%; margin: 6px 0; }
+.cine-editor .ce-keys { display: flex; flex-wrap: wrap; gap: 3px; }
+.cine-editor .ce-keys .btn { padding: 2px 5px; font-size: 10px; }
+.cine-editor .ce-keys .btn.edited { border-color: var(--amber, #ffb347); }
+.cine-editor .ce-title { margin: 8px 0 4px; display: flex; align-items: center; gap: 6px; }
+.cine-editor .ce-title .btn { margin-left: auto; }
+.cine-editor .ce-row { display: grid; grid-template-columns: 70px 1fr 58px; align-items: center; gap: 6px; }
+.cine-editor .ce-row input { width: 100%; }
+.cine-editor .ce-row .num { text-align: right; }
