@@ -545,6 +545,7 @@ uniform vec3 pole;
 uniform float time;
 uniform vec2 aurora;
 uniform float layer;
+uniform vec4 lookC;   // phase 31 fix: used for the Aurora brightness since phase 26 A but never declared (shader failed: no auroras)
 varying vec3 vNormalW;
 varying vec3 vPos;
 ${NOISE}

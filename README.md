@@ -887,6 +887,8 @@ yourself.
   13 deg/s). The pull-back no longer tilts up to the horizon (the pan at ~72 s). The gold (copper MLI)
   satellite on the cube: parabolic dish with feed horn on three struts and a gimbal (was a black cap), tape
   seams, radiator, star tracker with baffle, sun sensors, thrusters, separation ring, connector panel and harness.
+* Phase 31 fix: auroras were missing since phase 26 A: the aurora shader used the Aurora brightness value
+  without declaring it, so it failed to compile (two WebGL errors in the browser console) and drew nothing.
 
 ## Repository layout
 
