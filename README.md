@@ -6,14 +6,14 @@ deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
 ## Install and run (Windows, macOS, Linux)
 
-Start with the **SC1-Sim** launcher in the main folder: `SC1-Sim.bat` (Windows),
-`SC1-Sim.command` (macOS) or `SC1-Sim.sh` (Linux). The first start runs setup by itself; on
+Start with the **SC1-Sim** launcher in the main folder: `SC1-Sim_Windows.bat` (Windows),
+`SC1-Sim_Mac.command` (macOS) or `SC1-Sim_Linux.sh` (Linux). The first start runs setup by itself; on
 Windows it also puts an SC1-Sim shortcut with the SC-1 icon on the Desktop (re-pointed if the
 folder moves). Everything else is in `tools/`.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Start (first start = setup) | `SC1-Sim.bat` / Desktop shortcut | `./SC1-Sim.sh` | `SC1-Sim.command` |
+| Start (first start = setup) | `SC1-Sim_Windows.bat` / Desktop shortcut | `./SC1-Sim_Linux.sh` | `SC1-Sim_Mac.command` |
 | Setup again (repair, update, new shortcut) | `tools\setup.bat` | `tools/setup.sh` | `tools/Setup.command` |
 | Rebuild the interface (Node.js 18+) | `tools\build.bat` | `tools/build.sh` | `tools/build.sh` |
 | Portable zip in `export/` | `tools\export.bat` | `tools/export.sh` | `tools/export.sh` |
@@ -30,7 +30,7 @@ and writes its output to `logs/run-<date>.txt` (last 10 kept).
 All the logic is in `tools/launcher.py` (`setup`, `run [--port N] [--no-browser] [--paused]`,
 `build`, `export`, `tiles [--force]`, `clean`); the script files only find or fetch uv.
 macOS: a downloaded copy may need right-click > Open on the `.command` files the first time
-(or `chmod +x SC1-Sim.command tools/*.sh tools/*.command`). Linux needs `curl` or `wget` for
+(or `chmod +x SC1-Sim_Mac.command tools/*.sh tools/*.command`). Linux needs `curl` or `wget` for
 the first setup. `tools/requirements.txt` stays for plain pip.
 
 Node.js is **not** needed to run: the built frontend is committed in `frontend/dist`.

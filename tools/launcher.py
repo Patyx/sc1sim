@@ -1,7 +1,7 @@
 """SpaceCoffee-1 simulator launcher (phase 27): one place for setup, run, build and export on
 Windows, macOS and Linux. The setup / run / build / export scripts (.bat, .sh, .command) only
 find or fetch uv and then start this file with it (phase 27b: they all live in tools/; the
-main folder keeps the SC1-Sim launchers: SC1-Sim.bat / .command / .sh):
+main folder keeps the SC1-Sim launchers SC1-Sim_Windows.bat, SC1-Sim_Mac.command, SC1-Sim_Linux.sh):
 
     uv run --no-project --python 3.12 tools/launcher.py <command> [options]
 
@@ -194,24 +194,26 @@ def cmd_setup(a) -> None:
         elif (lnk := make_shortcut()):
             ok(f"{lnk}")
     print(_c("1;32", "\nSetup finished.") + " Start the simulator with " +
-          ("SC1-Sim.bat or the SC1-Sim shortcut on the Desktop." if os.name == "nt" else "SC1-Sim.command (Mac) or ./SC1-Sim.sh (Linux)."))
+          ("SC1-Sim_Windows.bat or the SC1-Sim shortcut on the Desktop." if os.name == "nt" else "SC1-Sim_Mac.command (Mac) or ./SC1-Sim_Linux.sh (Linux)."))
 
 
 def make_shortcut(quiet: bool = False) -> str:
     """Windows: SC1-Sim.lnk on the Desktop (the real one, also when OneDrive moves it) ->
-    SC1-Sim.bat in the main folder, with the SC-1 icon. Shortcuts hold absolute paths, so setup
+    SC1-Sim_Windows.bat in the main folder, with the SC-1 icon. Shortcuts hold absolute paths, so setup
     re-makes it, and run re-points it when the folder has moved. Returns its path, or ''."""
     q = lambda p: str(p).replace("'", "''")
     ps = ("$d=[Environment]::GetFolderPath('Desktop');$p=Join-Path $d 'SC1-Sim.lnk';"
           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($p);"
-          f"$s.TargetPath='{q(ROOT / 'SC1-Sim.bat')}';$s.WorkingDirectory='{q(ROOT)}';"
+          f"$s.TargetPath='{q(ROOT / 'SC1-Sim_Windows.bat')}';$s.WorkingDirectory='{q(ROOT)}';"
           f"$s.IconLocation='{q(TOOLS / 'sc1sim.ico')},0';$s.Description='SpaceCoffee-1 simulator';$s.Save();$p")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                        capture_output=True, text=True)
     lnk = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
     if r.returncode != 0 or not lnk or not Path(lnk).exists():
         if not quiet:
-            warn("could not create the Desktop shortcut; start with SC1-Sim.bat in the simulator folder.")
+            warn("could not create the Desktop shortcut; start with SC1-Sim_Windows.bat in the simulator folder.")
+            for line in (r.stderr or r.stdout).strip().splitlines()[:4]:
+                print("       " + line, flush=True)
         return ""
     SHORT_MARK.write_text(str(ROOT), "utf-8")
     return lnk
@@ -248,10 +250,15 @@ def cmd_run(a) -> None:
         cmd_setup(argparse.Namespace(no_tiles=False, no_shortcut=False))
         print()
     sync(quiet=True)                     # picks up updated packages after a new version
-    # Windows, folder moved: point the Desktop shortcut here again (a deleted shortcut stays deleted;
-    # setup makes a new one)
-    if os.name == "nt" and SHORT_MARK.exists() and SHORT_MARK.read_text("utf-8") != str(ROOT):
-        make_shortcut(quiet=True)
+    # Windows: make the Desktop shortcut the first time (also when .venv came from an older
+    # version), point it here again when the folder moved; a deleted one stays deleted (setup
+    # makes a new one)
+    if os.name == "nt":
+        if not SHORT_MARK.exists():
+            if (lnk := make_shortcut()):
+                ok(f"Desktop shortcut: {lnk}")
+        elif SHORT_MARK.read_text("utf-8") != str(ROOT):
+            make_shortcut(quiet=True)
     if not (ROOT / "frontend" / "dist" / "index.html").is_file():
         fail("frontend/dist is missing.", "Run build (needs Node.js 18+) first.")
     port = a.port

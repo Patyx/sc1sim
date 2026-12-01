@@ -30,7 +30,7 @@ TOP = "SpaceCoffee-1 Simulator"
 INCLUDE_DIRS = ("spacecoffee_sim", "config", "docs", "tests", "scripts", "presets", "tools")
 INCLUDE_FILES = ("README.md", ".gitignore", ".gitattributes",
                  # phase 27b: the main folder keeps only the launchers; everything else is in tools/
-                 "SC1-Sim.bat", "SC1-Sim.command", "SC1-Sim.sh")
+                 "SC1-Sim_Windows.bat", "SC1-Sim_Mac.command", "SC1-Sim_Linux.sh")
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".git", ".venv", "venv"}
 SKIP_SUFFIX = {".pyc", ".pyo"}
 
