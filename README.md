@@ -18,6 +18,11 @@ folder moves). Everything else is in `tools/`.
 | Rebuild the interface (Node.js 18+) | `tools\build.bat` | `tools/build.sh` | `tools/build.sh` |
 | Portable zip in `export/` | `tools\export.bat` | `tools/export.sh` | `tools/export.sh` |
 
+If something goes wrong on Windows the window stays open with an error code (phase 29): every start
+writes its steps to `logs\boot.txt` (with the launcher's output in `logs\run-<date>.txt`), and
+`tools\debug.bat` starts with every command shown and the window kept open, for a bug report. Started
+from inside the ZIP (not extracted), SC1-Sim_Windows.bat says so instead of flashing.
+
 Setup needs internet the first time. It uses [uv](https://docs.astral.sh/uv/): the scripts use
 uv if it is installed, otherwise fetch it into `.tools/` (nothing system-wide, PATH unchanged).
 uv then provides Python 3.12 (an installed one, or a private copy in `.tools/python`) and
