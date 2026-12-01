@@ -6,6 +6,13 @@ deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
 ## Install and run (Windows, macOS, Linux)
 
+**Windows 11, downloaded ZIP: unblock it before extracting.** On new Windows 11 installs Smart App
+Control blocks `.bat` files that came from the internet: the window flashes and closes, with no message.
+Right-click the ZIP, Properties, tick **Unblock**, OK, then Extract All. (Already extracted: in PowerShell
+in the extracted folder, `Get-ChildItem -Recurse | Unblock-File`; or start `SC1-Sim_Windows.bat` from an
+open Command Prompt, which Smart App Control does not block.) After the first start the simulator unblocks
+its own folder, so the Desktop shortcut keeps working.
+
 Start with the **SC1-Sim** launcher in the main folder: `SC1-Sim_Windows.bat` (Windows),
 `SC1-Sim_Mac.command` (macOS) or `SC1-Sim_Linux.sh` (Linux). The first start runs setup by itself; on
 Windows it also puts an SC1-Sim shortcut with the SC-1 icon on the Desktop (re-pointed if the

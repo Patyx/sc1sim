@@ -5,9 +5,20 @@ rem appends to logs\boot.txt, shows the error code on any failure (SC1_DEBUG=1: 
 if defined SC1_DEBUG echo on
 setlocal
 cd /d "%~dp0" || goto :nodir
+for %%I in ("%~dp0..") do set "SC1_HERE=%%~fI"
 if not exist "%~dp0..\logs" mkdir "%~dp0..\logs" 2>nul
 set "LOG=%~dp0..\logs\boot.txt"
 call :log "---- run.bat in %CD% (Windows %PROCESSOR_ARCHITECTURE%)"
+rem phase 29b: files from a downloaded ZIP carry the "Mark of the Web"; with Smart App Control on (new Windows 11
+rem installs) Windows refuses to start such .bat files at all. Once this one runs, unblock the whole folder (once)
+rem so the other scripts and the Desktop shortcut keep working.
+rem (no ( ) block here: a folder name with a ")" in it, like "sc1sim-main (1)", would break it)
+if exist "%~dp0..\.tools\unblocked" goto :unblocked
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-ChildItem -LiteralPath $env:SC1_HERE -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue" 2>nul
+if not exist "%~dp0..\.tools" mkdir "%~dp0..\.tools" 2>nul
+>"%~dp0..\.tools\unblocked" echo %DATE% %TIME%
+call :log "unblocked the downloaded files"
+:unblocked
 echo [1/2] Finding uv (the Python manager) ...
 call "%~dp0uv.bat"
 if errorlevel 1 goto :nouv
