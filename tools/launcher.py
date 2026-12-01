@@ -197,26 +197,40 @@ def cmd_setup(a) -> None:
           ("SC1-Sim_Windows.bat or the SC1-Sim shortcut on the Desktop." if os.name == "nt" else "SC1-Sim_Mac.command (Mac) or ./SC1-Sim_Linux.sh (Linux)."))
 
 
+def desktop_dir() -> Path:
+    """The Desktop Explorer shows (also when OneDrive or a policy moved it), from the registry."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            d = Path(os.path.expandvars(winreg.QueryValueEx(k, "Desktop")[0]))
+        if d.is_dir():
+            return d
+    except OSError:
+        pass
+    return Path.home() / "Desktop"
+
+
 def make_shortcut(quiet: bool = False) -> str:
     """Windows: SC1-Sim.lnk on the Desktop (the real one, also when OneDrive moves it) ->
     SC1-Sim_Windows.bat in the main folder, with the SC-1 icon. Shortcuts hold absolute paths, so setup
     re-makes it, and run re-points it when the folder has moved. Returns its path, or ''."""
     q = lambda p: str(p).replace("'", "''")
-    ps = ("$d=[Environment]::GetFolderPath('Desktop');$p=Join-Path $d 'SC1-Sim.lnk';"
+    lnk_path = desktop_dir() / "SC1-Sim.lnk"
+    ps = (f"$p='{q(lnk_path)}';"
           "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($p);"
           f"$s.TargetPath='{q(ROOT / 'SC1-Sim_Windows.bat')}';$s.WorkingDirectory='{q(ROOT)}';"
-          f"$s.IconLocation='{q(TOOLS / 'sc1sim.ico')},0';$s.Description='SpaceCoffee-1 simulator';$s.Save();$p")
+          f"$s.IconLocation='{q(TOOLS / 'sc1sim.ico')},0';$s.Description='SpaceCoffee-1 simulator';$s.Save()")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                        capture_output=True, text=True)
-    lnk = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
-    if r.returncode != 0 or not lnk or not Path(lnk).exists():
+    if r.returncode != 0 or not lnk_path.exists():
         if not quiet:
             warn("could not create the Desktop shortcut; start with SC1-Sim_Windows.bat in the simulator folder.")
             for line in (r.stderr or r.stdout).strip().splitlines()[:4]:
                 print("       " + line, flush=True)
         return ""
     SHORT_MARK.write_text(str(ROOT), "utf-8")
-    return lnk
+    return str(lnk_path)
 
 
 def port_free(port: int) -> bool:
@@ -250,15 +264,14 @@ def cmd_run(a) -> None:
         cmd_setup(argparse.Namespace(no_tiles=False, no_shortcut=False))
         print()
     sync(quiet=True)                     # picks up updated packages after a new version
-    # Windows: make the Desktop shortcut the first time (also when .venv came from an older
-    # version), point it here again when the folder moved; a deleted one stays deleted (setup
-    # makes a new one)
+    # Windows: the Desktop shortcut is checked on every start: made when it is missing, pointed
+    # here again when the folder moved
     if os.name == "nt":
-        if not SHORT_MARK.exists():
+        missing = not (desktop_dir() / "SC1-Sim.lnk").exists()
+        moved = not SHORT_MARK.exists() or SHORT_MARK.read_text("utf-8") != str(ROOT)
+        if missing or moved:
             if (lnk := make_shortcut()):
                 ok(f"Desktop shortcut: {lnk}")
-        elif SHORT_MARK.read_text("utf-8") != str(ROOT):
-            make_shortcut(quiet=True)
     if not (ROOT / "frontend" / "dist" / "index.html").is_file():
         fail("frontend/dist is missing.", "Run build (needs Node.js 18+) first.")
     port = a.port
