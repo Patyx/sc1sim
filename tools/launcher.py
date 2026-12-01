@@ -1,13 +1,13 @@
 """SpaceCoffee-1 simulator launcher (phase 27): one place for setup, run, build and export on
 Windows, macOS and Linux. The setup / run / build / export scripts (.bat, .sh, .command) only
 find or fetch uv and then start this file with it (phase 27b: they all live in tools/; the
-main folder keeps the SC1-Sim shortcut, which setup makes on Windows):
+main folder keeps the SC1-Sim launchers: SC1-Sim.bat / .command / .sh):
 
     uv run --no-project --python 3.12 tools/launcher.py <command> [options]
 
 Commands
-  setup    Python environment (.venv, pinned by uv.lock) + map tiles + (Windows) the SC1-Sim
-           shortcut in the main folder. Safe to run again: it repairs and updates.
+  setup    Python environment (.venv, pinned by uv.lock) + map tiles + (Windows) an SC1-Sim
+           shortcut on the Desktop (--no-shortcut to skip). Safe to run again: it repairs and updates.
   run      Start the simulator and open the browser when the server answers.
            Options: --port N (default 8000; the next free port if it is taken),
            --no-browser, --paused. Output also goes to logs/run-<date>.txt.
@@ -38,7 +38,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent         # tools/: these scripts, pyproject.toml, uv.lock
 ROOT = TOOLS.parent                              # the simulator folder
 os.environ["UV_PROJECT_ENVIRONMENT"] = str(ROOT / ".venv")   # .venv stays in the main folder
-SHORTCUT = ROOT / "SC1-Sim.lnk"
+SHORT_MARK = ROOT / ".venv" / ".sc1-shortcut"   # where the Desktop shortcut was last pointed from
 TILES = ROOT / "assets" / "tiles"
 TILES_SPEC = ROOT / "assets" / "tiles.json"      # url, sha256, version of the release download
 LOGS = ROOT / "logs"
@@ -188,28 +188,33 @@ def cmd_setup(a) -> None:
     else:
         warn("frontend/dist is missing: run build (needs Node.js) before run.")
     if os.name == "nt":
-        step(4, n, "SC1-Sim shortcut in the main folder ...")
-        if make_shortcut():
-            ok(f"{SHORTCUT.name} -> tools\\run.bat")
+        step(4, n, "SC1-Sim shortcut on the Desktop ...")
+        if getattr(a, "no_shortcut", False):
+            ok("skipped (--no-shortcut)")
+        elif (lnk := make_shortcut()):
+            ok(f"{lnk}")
     print(_c("1;32", "\nSetup finished.") + " Start the simulator with " +
-          ("the SC1-Sim shortcut." if os.name == "nt" else "SC1-Sim.command (Mac) or ./SC1-Sim.sh (Linux)."))
+          ("SC1-Sim.bat or the SC1-Sim shortcut on the Desktop." if os.name == "nt" else "SC1-Sim.command (Mac) or ./SC1-Sim.sh (Linux)."))
 
 
-def make_shortcut(quiet: bool = False) -> bool:
-    """Windows: SC1-Sim.lnk in the main folder -> tools\\run.bat, with the SC-1 icon. Shortcuts
-    hold absolute paths, so it is re-made by setup, and by run when the folder has moved."""
+def make_shortcut(quiet: bool = False) -> str:
+    """Windows: SC1-Sim.lnk on the Desktop (the real one, also when OneDrive moves it) ->
+    SC1-Sim.bat in the main folder, with the SC-1 icon. Shortcuts hold absolute paths, so setup
+    re-makes it, and run re-points it when the folder has moved. Returns its path, or ''."""
     q = lambda p: str(p).replace("'", "''")
-    ps = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{q(SHORTCUT)}');"
-          f"$s.TargetPath='{q(TOOLS / 'run.bat')}';$s.WorkingDirectory='{q(TOOLS)}';"
-          f"$s.IconLocation='{q(TOOLS / 'sc1sim.ico')},0';$s.Description='SpaceCoffee-1 simulator';$s.Save()")
+    ps = ("$d=[Environment]::GetFolderPath('Desktop');$p=Join-Path $d 'SC1-Sim.lnk';"
+          "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($p);"
+          f"$s.TargetPath='{q(ROOT / 'SC1-Sim.bat')}';$s.WorkingDirectory='{q(ROOT)}';"
+          f"$s.IconLocation='{q(TOOLS / 'sc1sim.ico')},0';$s.Description='SpaceCoffee-1 simulator';$s.Save();$p")
     r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
                        capture_output=True, text=True)
-    if r.returncode != 0 or not SHORTCUT.exists():
+    lnk = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+    if r.returncode != 0 or not lnk or not Path(lnk).exists():
         if not quiet:
-            warn("could not create the shortcut; start with tools\\run.bat instead.")
-        return False
-    (ROOT / ".venv" / ".sc1-shortcut").write_text(str(ROOT), "utf-8")
-    return True
+            warn("could not create the Desktop shortcut; start with SC1-Sim.bat in the simulator folder.")
+        return ""
+    SHORT_MARK.write_text(str(ROOT), "utf-8")
+    return lnk
 
 
 def port_free(port: int) -> bool:
@@ -240,13 +245,13 @@ def cmd_run(a) -> None:
     print(_c("1", "SpaceCoffee-1 simulator"))
     if not venv_python().exists():
         warn("first start: running setup")
-        cmd_setup(argparse.Namespace(no_tiles=False))
+        cmd_setup(argparse.Namespace(no_tiles=False, no_shortcut=False))
         print()
     sync(quiet=True)                     # picks up updated packages after a new version
-    if os.name == "nt":                  # the folder was moved or copied: point the shortcut here again
-        mark = ROOT / ".venv" / ".sc1-shortcut"
-        if not SHORTCUT.exists() or not mark.exists() or mark.read_text("utf-8") != str(ROOT):
-            make_shortcut(quiet=True)
+    # Windows, folder moved: point the Desktop shortcut here again (a deleted shortcut stays deleted;
+    # setup makes a new one)
+    if os.name == "nt" and SHORT_MARK.exists() and SHORT_MARK.read_text("utf-8") != str(ROOT):
+        make_shortcut(quiet=True)
     if not (ROOT / "frontend" / "dist" / "index.html").is_file():
         fail("frontend/dist is missing.", "Run build (needs Node.js 18+) first.")
     port = a.port
@@ -329,7 +334,7 @@ def cmd_export(a) -> None:
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "export_zip.py")] + a.rest, cwd=ROOT)
     if r.returncode != 0:
         fail("export failed.")
-    print(_c("1;32", "\nDone.") + " Copy the zip from export/; on the other computer unzip it and run tools/setup.")
+    print(_c("1;32", "\nDone.") + " Copy the zip from export/; on the other computer unzip it and start SC1-Sim.")
 
 
 def cmd_tiles(a) -> None:
@@ -351,6 +356,7 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("setup")
     s.add_argument("--no-tiles", action="store_true")
+    s.add_argument("--no-shortcut", action="store_true")
     r = sub.add_parser("run")
     r.add_argument("--port", type=int, default=8000)
     r.add_argument("--no-browser", action="store_true")

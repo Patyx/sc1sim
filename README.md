@@ -6,19 +6,17 @@ deterministic), FastAPI/WebSocket server, React + Three.js frontend.
 
 ## Install and run (Windows, macOS, Linux)
 
-Start with the **SC1-Sim** launcher in the main folder; the first start also runs setup.
-Everything else is in `tools/`.
+Start with the **SC1-Sim** launcher in the main folder: `SC1-Sim.bat` (Windows),
+`SC1-Sim.command` (macOS) or `SC1-Sim.sh` (Linux). The first start runs setup by itself; on
+Windows it also puts an SC1-Sim shortcut with the SC-1 icon on the Desktop (re-pointed if the
+folder moves). Everything else is in `tools/`.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
-| Start (browser opens when ready) | `SC1-Sim` shortcut (made by setup) or `tools\run.bat` | `./SC1-Sim.sh` | `SC1-Sim.command` |
-| Setup (first time on a new PC; again to repair or update) | `tools\setup.bat` | `tools/setup.sh` | `tools/Setup.command` |
+| Start (first start = setup) | `SC1-Sim.bat` / Desktop shortcut | `./SC1-Sim.sh` | `SC1-Sim.command` |
+| Setup again (repair, update, new shortcut) | `tools\setup.bat` | `tools/setup.sh` | `tools/Setup.command` |
 | Rebuild the interface (Node.js 18+) | `tools\build.bat` | `tools/build.sh` | `tools/build.sh` |
 | Portable zip in `export/` | `tools\export.bat` | `tools/export.sh` | `tools/export.sh` |
-
-On Windows the `SC1-Sim` shortcut (with the SC-1 icon) is made by setup, because shortcuts
-hold absolute paths: on a new copy run `tools\setup.bat` once; if the folder is moved, the
-next start from `tools\run.bat` points the shortcut at the new place.
 
 Setup needs internet the first time. It uses [uv](https://docs.astral.sh/uv/): the scripts use
 uv if it is installed, otherwise fetch it into `.tools/` (nothing system-wide, PATH unchanged).

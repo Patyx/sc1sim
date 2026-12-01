@@ -3,8 +3,8 @@
     python scripts/export_zip.py [output.zip]
 
 Default output: export/SpaceCoffee-1_Simulator_<YYYY-MM-DD>.zip, one top-level folder
-"SpaceCoffee-1 Simulator". On the other computer: unzip, run tools/setup (.bat on Windows,
-.sh on Linux, .command on macOS), then start with the SC1-Sim shortcut / launcher.
+"SpaceCoffee-1 Simulator". On the other computer: unzip and start SC1-Sim (.bat on Windows,
+.command on macOS, .sh on Linux); the first start runs setup.
 
 Included: the code, config, docs, tests, scripts, the .bat files, the frontend sources and
 the CURRENT built frontend only (frontend/dist/assets keeps old bundles from earlier builds;
@@ -30,7 +30,7 @@ TOP = "SpaceCoffee-1 Simulator"
 INCLUDE_DIRS = ("spacecoffee_sim", "config", "docs", "tests", "scripts", "presets", "tools")
 INCLUDE_FILES = ("README.md", ".gitignore", ".gitattributes",
                  # phase 27b: the main folder keeps only the launchers; everything else is in tools/
-                 "SC1-Sim.command", "SC1-Sim.sh")
+                 "SC1-Sim.bat", "SC1-Sim.command", "SC1-Sim.sh")
 SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".git", ".venv", "venv"}
 SKIP_SUFFIX = {".pyc", ".pyo"}
 
