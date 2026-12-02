@@ -5,6 +5,9 @@
 SC1_ROOT="$(cd .. && pwd)"
 UV_PYTHON_INSTALL_DIR="$SC1_ROOT/.tools/python"
 export UV_PYTHON_INSTALL_DIR
+# phase 33: trust the system certificate store too (antivirus or company proxies that inspect HTTPS)
+UV_SYSTEM_CERTS=1
+export UV_SYSTEM_CERTS
 sc1_find_uv() {
     SC1_UV=""
     for c in "$SC1_ROOT/.tools/uv" "$SC1_ROOT/.tools/bin/uv"; do

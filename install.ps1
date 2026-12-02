@@ -44,6 +44,7 @@
         Write-Host '[2/3] Setup: uv, Python 3.12, packages, map tiles, Desktop shortcut ...' -ForegroundColor Cyan
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $dir '.tools\python'
         $env:UV_LINK_MODE = 'copy'
+        $env:UV_SYSTEM_CERTS = '1'   # trust the Windows certificate store too (antivirus or company proxies that inspect HTTPS)
         $uv = @((Join-Path $dir '.tools\uv.exe'), (Join-Path $dir '.tools\bin\uv.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
         if (-not $uv) { $c = Get-Command uv -ErrorAction SilentlyContinue; if ($c) { $uv = $c.Source } }
         if (-not $uv) {

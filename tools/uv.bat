@@ -9,6 +9,8 @@ if defined SC1_DEBUG echo on
 for %%I in ("%~dp0..") do set "SC1_ROOT=%%~fI"
 set "UV_PYTHON_INSTALL_DIR=%SC1_ROOT%\.tools\python"
 set "UV_LINK_MODE=copy"
+rem phase 33: trust the Windows certificate store too (antivirus or company proxies that inspect HTTPS)
+set "UV_SYSTEM_CERTS=1"
 call :find
 if defined SC1_UV exit /b 0
 where uv >nul 2>nul
