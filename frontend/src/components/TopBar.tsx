@@ -94,7 +94,7 @@ export default function TopBar() {
         <DayNight />
         <div className={"badge " + (inView ? "ok" : "")} title="Ground station Gliwice">
           <span className="dot" />
-          {inView ? `AOS EL ${el.toFixed(0)}°` : `LOS · AOS ${fmtDur(nextAos)}`}
+          {inView ? `AOS EL ${el.toFixed(0)}°` : `AOS ${fmtDur(nextAos)}`}
         </div>
         {alarms.red + alarms.amber > 0 && (
           <div className={"badge " + (alarms.red ? "alarm" : "warn")} title={alarms.text}>

@@ -49,11 +49,11 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   uiScale: 1, telemetryFirst: true, smooth: true, showHud: true,
   leftW: 270, rightW: 350, bottomH: 230, showLeft: true, showRight: true, showBottom: true,
-  rateFull: 5, linkFx: true, realistic: false, clouds: true, barOpacity: 0, satStable: false, sunshine: 1, manualRate: 2,
-  ambient: 1, nightEarth: 1, earthshine: 1, moon: true, atmosphere: true, stars: true, texRes: 16384, stateIcons: true, viewIcons: true,
-  ghost: true, navball: true, inspCompact: false, aurora: true, auroraKp: 3,
+  rateFull: 5, linkFx: true, realistic: true, clouds: true, barOpacity: 0.5, satStable: true, sunshine: 1, manualRate: 2,
+  ambient: 1, nightEarth: 1, earthshine: 1, moon: true, atmosphere: true, stars: true, texRes: 8192, stateIcons: true, viewIcons: true,
+  ghost: false, navball: true, inspCompact: false, aurora: true, auroraKp: 3,
   showSaa: true, showFootprint: true, sparklines: true,
-  aosAction: "none", pauseOnAlarm: false, lensFlare: true, plume: true,
+  aosAction: "1x", pauseOnAlarm: false, lensFlare: true, plume: true,
   edges: true, bloom: false, bloomStrength: 0.1, shadows: false, reflections: false, anisoMax: false,
   oceanGain: 2, sunGlint: true, haze: 1,
   heroAngle: -15, heroOrbit: 0, cineOrbit: 0, cineEdits: {}, cineEditsVer: 2, tiledEarth: true, cleanSat: false,
@@ -61,6 +61,28 @@ export const DEFAULT_SETTINGS: Settings = {
   starsNight: 1, starsDay: 0.45, starFade: 1, auroraBright: 1, sunsetGlow: 1, limbStrength: 1,
   bodyColor: "#1c2846", cellGloss: 1, flareStrength: 1, ledBright: 1,
 };
+/** phase 35: first start on a very weak GPU (software rendering, or textures under 8k): the MAP look and the
+ *  LOW graphics preset instead of REALISTIC / MEDIUM. Only when nothing is saved yet. */
+function lowSpecDefaults(): Partial<Settings> {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl");
+    if (!gl) return { realistic: false };
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    const weak = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) || maxTex < 8192 || (mem !== undefined && mem <= 2);
+    return weak ? { realistic: false, tiledEarth: false, texRes: 4096, clouds: false, aurora: false, lensFlare: false } : {};
+  } catch {
+    return {};
+  }
+}
+function initialSettings(): Settings {
+  let has = false;
+  try { has = localStorage.getItem("sc1.ui.settings") !== null; } catch { /* ignore */ }
+  return { ...DEFAULT_SETTINGS, ...(has ? {} : lowSpecDefaults()), ...saved<Partial<Settings>>("settings", {}) };
+}
 export type Overlay = "none" | "temp" | "power" | "illum" | "heat";
 const LS = "sc1.ui.";
 function saved<T>(k: string, d: T): T {
@@ -130,7 +152,7 @@ export const store: Store = {
   xray: false,
   fieldLines: false,
   bottomTall: saved("bottomTall", false),
-  settings: { ...DEFAULT_SETTINGS, ...saved<Partial<Settings>>("settings", {}) },
+  settings: initialSettings(),
   tempAbsolute: false,
   view: "orbit",
   menuOpen: true,

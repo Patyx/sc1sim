@@ -66,7 +66,8 @@ button, input, select { font: inherit; color: inherit; }
 .warp-steps { display: flex; }
 .btn.step { font-family: var(--mono); font-size: 11px; padding: 3px 6px; margin-left: -1px; color: var(--dim); }
 .btn.step.on { color: #0a0e11; background: var(--cyan); border-color: var(--cyan); }
-.achieved { display: flex; align-items: baseline; gap: 5px; min-width: 86px; }
+.achieved { display: flex; align-items: baseline; gap: 5px; min-width: 104px; }
+.tb-group.warp + .tb-group { margin-left: 12px; }   /* phase 35: MET and the rest further right: the warp read-out was clipped */
 .achieved .num { color: var(--cyan); }
 .achieved.lag .num { color: var(--red); }
 .badge {
@@ -932,7 +933,7 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 /* phase 25: settings half transparent; translucent bars dim and blur what is behind them so grey text
    stays readable over bright clouds. Phase 26E: a little less blur everywhere, settings more transparent */
 .settings { background: rgba(12, 16, 19, 0.35); backdrop-filter: blur(6px) brightness(0.55); }
-.app.glass .left, .app.glass .right, .app.glass .bottom { backdrop-filter: blur(4.5px) brightness(0.55); }
+.app.glass .left, .app.glass .right, .app.glass .bottom { backdrop-filter: blur(3.5px) brightness(0.55); }   /* phase 35: was 4.5 px */
 .app.glass .view-tabs, .edge-tab { backdrop-filter: blur(4.5px) brightness(0.55); }
 .tb-right .settings-anchor { display: inline-flex; }
 /* phase 25: settings button in the cinematic, left of SKIP */
@@ -942,6 +943,13 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .settings .set-head .set-presets { flex: 0 0 auto; }
 .settings .set-presets .seg button { padding: 2px 10px; font-size: 10.5px; letter-spacing: 0.08em; }
 .settings .set-head .set-perf { font-size: 10.5px; color: var(--dim); white-space: nowrap; margin-right: auto; }
+/* phase 35: graphics presets + FPS / RAM / VRAM in one thin frame; label close to its buttons; fixed-width numbers */
+.settings .set-gfx { display: flex; align-items: center; gap: 12px; padding: 3px 10px; border: 1px solid var(--rule); border-radius: 4px; margin-right: auto; }
+.settings .set-gfx .set-presets .set-lab { width: auto; min-width: 0; margin-right: 6px; }
+.settings .set-gfx .set-perf { margin-right: 0; }
+.settings .set-perf .pf-n { display: inline-block; text-align: right; font-variant-numeric: tabular-nums; }
+.settings .set-perf .pf-n.w3 { min-width: 3ch; }
+.settings .set-perf .pf-n.w4 { min-width: 4ch; }
 /* phase 25: bigger edge tabs (taller, larger arrows) */
 .edge-tab { font-size: 17px; line-height: 1; }
 .edge-tab.left, .edge-tab.right { padding: 34px 5px; }
@@ -980,3 +988,10 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .cine-editor .ce-row { display: grid; grid-template-columns: 70px 1fr 58px; align-items: center; gap: 6px; }
 .cine-editor .ce-row input { width: 100%; }
 .cine-editor .ce-row .num { text-align: right; }
+
+/* phase 35: hotkey list (?) */
+.hk-help { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(2, 4, 6, 0.45); }
+.hk-box { background: rgba(12, 16, 19, 0.92); border: 1px solid var(--rule); border-radius: 6px; padding: 12px 18px; min-width: 300px; }
+.hk-row { display: flex; gap: 14px; padding: 3px 0; font-size: 12px; }
+.hk-key { min-width: 110px; color: var(--cyan); font-family: var(--mono, monospace); }
+.hk-foot { margin-top: 8px; font-size: 10.5px; }

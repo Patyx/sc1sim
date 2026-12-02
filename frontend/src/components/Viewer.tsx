@@ -11,6 +11,7 @@ import { camExposure } from "../viewer/CameraView";
 import { DEG, fmtNum } from "../lib/format";
 import { cmapGradient } from "../lib/colormap";
 import GroundView from "./GroundView";
+import Hotkeys from "./Hotkeys";
 import Navball from "./Navball";
 import { saaLevel } from "../lib/saa";
 import { entityStatus } from "./Overview";
@@ -132,6 +133,7 @@ export default function Viewer() {
       {view === "camera" && <CamManual />}
       {view === "camera" && <TakePicture />}
       {(view === "camera" || view === "satellite") && <ManualKeys />}
+      <Hotkeys view={view} setView={setView} />
       {(view === "camera" || view === "satellite") && manualOn() && store.settings.showHud && <Navball className={"nb-" + view} />}
     </div>
   );

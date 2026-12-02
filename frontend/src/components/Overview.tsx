@@ -73,12 +73,11 @@ function rows(): { title: string; rows: Row[]; total?: number; etotal?: number }
     // phase 25: available power (before curtailment), so orientation shows even at full charge
     const av = store.channels.has(`eps.panel_${sides[0]}.p_avail`);
     const p = sides.reduce((a, s) => a + (v(`eps.panel_${s}.${av ? "p_avail" : "p_out"}`) || 0), 0);
-    const used = sides.reduce((a, s) => a + (v(`eps.panel_${s}.p_out`) || 0), 0);
     const en = par(`${id}.enabled`);
     return { id, name: ename(id, key), temp: `thermal.t.${key}`, power: p, energy: epanel(sides),
       state: en === false ? "off" : p > 1e-4 ? "active" : "standby",
-      aux: p - used > 1e-3 ? `used ${fmtNum(used * 1000)}` : `${(Math.max(0, ...sides.map((s) => v(`illum.${s}`) || 0)) * (v("env.sun_fraction") || 0) * 100).toFixed(0)} % lit`,
-      title: "power: what the cells can give now (mW), before curtailment; 'used' = what the EPS takes when the battery is full\norbit energy: available over the last orbit" };
+      aux: `${(Math.max(0, ...sides.map((s) => v(`illum.${s}`) || 0)) * (v("env.sun_fraction") || 0) * 100).toFixed(0)} % lit`,   // phase 35: ignores the battery state
+      title: "power: what the cells can give now (mW), whether or not the battery takes it\norbit energy: available over the last orbit" };
   };
   const solar: Row[] = [
     panel("face.zm", "zm", ["zm"]), panel("face.yp", "yp", ["yp"]), panel("face.ym", "ym", ["ym"]),
@@ -123,7 +122,9 @@ function Overview() {
   const groups = rows();
   // phase 14: sparkline samples (power and temperature of each row over the last orbit)
   sampleRows(groups.flatMap((g) => g.rows.map((r) => ({ key: rowKey(r), power: r.power, temp: r.temp ? v(r.temp) : NaN }))));
-  const net = v("eps.p_net");
+  // phase 35: real net = what the panels could give minus what is used (not cut to 0 when the battery is full)
+  const curt = v("eps.p_bus_avail") - v("eps.p_bus_in");
+  const net = v("eps.p_net") + (isFinite(curt) && curt > 0 ? curt : 0);
   const sp = store.settings.sparklines;
   // phase 19: orbit budget (available generation) and usage (consumption, battery side) in joules
   const per = v("orbit.period");
@@ -139,7 +140,7 @@ function Overview() {
         {opsMode && <span className="dim">ADCS <b>{adcsMode.toUpperCase()}</b></span>}
       </div>
       <div className="ov-summary">
-        <span>NET <b className={"num " + (net >= 0 ? "pos" : "neg")}>{net >= 0 ? "+" : ""}{fmtNum(net * 1000)}</b> mW</span>
+        <span title="Power balance: available solar power minus consumption (mW), whether or not the battery can take the surplus">NET <b className={"num " + (net >= 0 ? "pos" : "neg")}>{net >= 0 ? "+" : ""}{fmtNum(net * 1000)}</b> mW</span>
         <span className={levelClass(levelOf("eps.soc", v("eps.soc")))}>SOC <b className="num">{(v("eps.soc") * 100).toFixed(0)}</b> %</span>
       </div>
       <div className="ov-summary ov-budget">
@@ -163,7 +164,6 @@ function Overview() {
           {g.rows.map((r, i) => <OvRow key={g.title + i} r={r} />)}
         </div>
       ))}
-      <div className="ov-foot dim">Power: + generation / charging, − consumption (battery side). J/ORB: energy over the last orbit. Click a row to inspect.</div>
     </div>
   );
 }

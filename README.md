@@ -894,6 +894,14 @@ yourself.
   Python download failed with "invalid peer certificate: UnknownIssuer".
 * Phase 34: map tiles install even when an antivirus holds the freshly unpacked files: the folder rename is
   retried for ~20 s, then the files are copied instead; a tiles failure no longer stops setup (classic maps are used).
+* Phase 35: new defaults (new installs; RESET SETTINGS applies them): REALISTIC look with the MEDIUM graphics preset
+  (MAP look and LOW preset on first start when the GPU is very weak: software rendering or textures under 8k),
+  attitude ghost off, Satellite camera STABLE, slow to 1x at AOS, bars 50 % translucent with a lighter blur.
+  Settings: graphics presets and FPS / RAM / VRAM in one frame, fixed-width numbers. Systems: NET is the real
+  balance (available solar power minus consumption, not cut to 0 at full charge); panels ignore the battery state;
+  footnote removed. Top bar: 'LOS' dropped from the next-AOS badge; MET and the rest moved right of the warp read-out.
+  SAT LOG: red-limit crossings logged as ALARM (red), the amber band as WARNING, with hysteresis. Hotkeys: M orbit /
+  satellite, G ground, C camera, Space pause / resume, , and . warp down / up, X X-ray, F field lines, ? list.
 
 ## Repository layout
 

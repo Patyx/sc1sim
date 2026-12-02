@@ -37,13 +37,14 @@ function PerfStats() {
         const m = /^(\d+)×(\d+)/.exec(v);
         if (m) vram += +m[1] * +m[2] * 4 * 1.33;
       }
-      setTxt({ fps, ram: mem ? `${Math.round(mem.usedJSHeapSize / 1048576)} MB` : "n/a", vram: vram / 1048576 });
+      setTxt({ fps, ram: mem ? `${Math.round(mem.usedJSHeapSize / 1048576)}` : "n/a", vram: vram / 1048576 });
     }, 500);
     return () => { cancelAnimationFrame(raf); clearInterval(iv); };
   }, []);
   return (
     <span className="set-perf num" title="FPS: frames drawn per second. RAM: JavaScript heap of this tab (Chrome / Edge only). VRAM: estimate of the Earth maps and tiles on the GPU (mipmaps included); models, buffers and other textures are not counted, and browsers do not report the real figure.">
-      {txt.fps.toFixed(0)} FPS · RAM {txt.ram} · VRAM ~{Math.round(txt.vram)} MB
+      {/* phase 35: fixed-width numbers, so the line does not jump when a value gains a digit */}
+      <span className="pf-n w3">{txt.fps.toFixed(0)}</span> FPS · RAM <span className="pf-n w4">{txt.ram}</span>{txt.ram !== "n/a" && " MB"} · VRAM ~<span className="pf-n w4">{Math.round(txt.vram)}</span> MB
     </span>
   );
 }
@@ -100,6 +101,8 @@ export default function SettingsMenu({ onClose, pos }: { onClose: () => void; po
           <span className="num">{Math.round(S.uiScale * 100)} %</span>
         </label>
         {/* phase 25: graphics presets: only the settings that cost GPU time or memory (the looks stay as set) */}
+        {/* phase 35: presets and the performance line grouped in one thin frame */}
+        <div className="set-gfx">
         <div className="set-row set-presets" title="Graphics presets by performance cost. Low: classic 4k Earth, no clouds, auroras, bloom, shadows, reflections or lens flare. Medium: tiled Earth, clouds, auroras, lens flare. High: everything on (bloom, shadows, reflections, maximum filtering).">
           <span className="set-lab">Graphics</span>
           <div className="seg">
@@ -109,6 +112,7 @@ export default function SettingsMenu({ onClose, pos }: { onClose: () => void; po
           </div>
         </div>
         <PerfStats />
+        </div>
         <button className="btn" onClick={() => setSettings({ ...DEFAULT_SETTINGS })}>RESET SETTINGS</button>
       </div>
       <div className="set-grid">
