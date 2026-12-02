@@ -131,6 +131,22 @@ def download(url: str, dest: Path, label: str) -> None:
     tmp.replace(dest)
 
 
+def swap_dir(new: Path, dst: Path) -> None:
+    """Replace dst with new. Phase 34: on Windows an antivirus (CrowdStrike, Defender) scans the freshly
+    extracted files and holds them open for a while, so renaming the folder fails with 'Access is denied':
+    retry for about 20 s, then copy the files over instead of renaming the folder."""
+    for _ in range(20):
+        try:
+            if dst.exists():
+                shutil.rmtree(dst)
+            new.replace(dst)
+            return
+        except PermissionError:
+            time.sleep(1.0)
+    shutil.copytree(new, dst, dirs_exist_ok=True)
+    shutil.rmtree(new, ignore_errors=True)
+
+
 def get_tiles(force: bool = False) -> bool:
     spec = tiles_spec()
     if not spec:
@@ -159,12 +175,16 @@ def get_tiles(force: bool = False) -> bool:
         warn("the downloaded tiles were damaged (checksum mismatch); run 'tiles' to retry.")
         return False
     new = TILES.with_name("tiles.new")
-    shutil.rmtree(new, ignore_errors=True)
-    with zipfile.ZipFile(zpath) as z:
-        z.extractall(new)
-    (new / ".version").write_text(spec["version"], "utf-8")
-    shutil.rmtree(TILES, ignore_errors=True)
-    new.replace(TILES)
+    try:
+        shutil.rmtree(new, ignore_errors=True)
+        with zipfile.ZipFile(zpath) as z:
+            z.extractall(new)
+        (new / ".version").write_text(spec["version"], "utf-8")
+        swap_dir(new, TILES)
+    except OSError as e:
+        warn(f"could not install the map tiles ({e}).")
+        warn("The simulator still works with the classic Earth maps; run 'tiles' later to retry.")
+        return False
     zpath.unlink(missing_ok=True)
     ok(f"map tiles {spec['version']} installed")
     return True

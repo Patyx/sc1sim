@@ -889,6 +889,11 @@ yourself.
   seams, radiator, star tracker with baffle, sun sensors, thrusters, separation ring, connector panel and harness.
 * Phase 31 fix: auroras were missing since phase 26 A: the aurora shader used the Aurora brightness value
   without declaring it, so it failed to compile (two WebGL errors in the browser console) and drew nothing.
+* Phase 33: setup works behind HTTPS inspection (CrowdStrike and similar antivirus, company proxies): uv now also
+  trusts the system certificate store (`UV_SYSTEM_CERTS=1` in install.ps1, tools/uv.bat, tools/uv.sh). Before, the
+  Python download failed with "invalid peer certificate: UnknownIssuer".
+* Phase 34: map tiles install even when an antivirus holds the freshly unpacked files: the folder rename is
+  retried for ~20 s, then the files are copied instead; a tiles failure no longer stops setup (classic maps are used).
 
 ## Repository layout
 
