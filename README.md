@@ -12,6 +12,7 @@ and starts the simulator; run it again to update, your saves are kept; no admin 
 | | |
 |---|---|
 | Windows (PowerShell) | `irm https://github.com/Patyx/sc1sim/raw/main/install.ps1 \| iex` |
+| Windows (Command Prompt) | `powershell -c "irm https://github.com/Patyx/sc1sim/raw/main/install.ps1 \| iex"` |
 | macOS / Linux (Terminal) | `curl -LsSf https://github.com/Patyx/sc1sim/raw/main/install.sh \| sh` |
 
 It installs into `%LOCALAPPDATA%\Programs\SC1-Sim` (Windows), `~/Applications/SC1-Sim` (macOS) or
