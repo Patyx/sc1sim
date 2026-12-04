@@ -218,6 +218,8 @@ class SweepManager:
         with self.lock:
             if self.job is not None:
                 raise ValueError("a sweep is already running")
+            if getattr(self, "other_busy", lambda: False)():
+                raise ValueError("a sweep plan is running; wait for it or cancel it")
             slug = re.sub(r"[^A-Za-z0-9_\-]+", "-", name).strip("-")[:40] or "sweep"
             sid = time.strftime("%Y%m%d-%H%M%S") + "-" + slug
             out = self.dir / sid

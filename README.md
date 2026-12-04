@@ -902,6 +902,14 @@ yourself.
   footnote removed. Top bar: 'LOS' dropped from the next-AOS badge; MET and the rest moved right of the warp read-out.
   SAT LOG: red-limit crossings logged as ALARM (red), the amber band as WARNING, with hysteresis. Hotkeys: M orbit /
   satellite, G ground, C camera, Space pause / resume, , and . warp down / up, X X-ray, F field lines, ? list.
+* Phase 36: sweep plans from a file (RESEARCH → SWEEPS → LOAD PLAN…). A plan (JSON or YAML, SI units) lists
+  sweeps: one-at-a-time (`oat`) or every combination (`grid`), each with its own length, attitude model, overrides
+  and optional seeds; parameters by id, vector component, or several ids set together. The app shows runs and time
+  before starting, pauses the live simulation, lists the sweep and runs in progress, and STOP keeps every finished
+  run and writes the results so far; loading the same file again resumes. Results in runs/plans/<id>/:
+  results.json (all metrics per run) and results.csv; each sweep also appears under STORED SWEEPS. Format reference:
+  the docstring of spacecoffee_sim/server/plan.py; first plan: plans/SC1_plan_batch1.json. Research runs also report
+  pointing within 15 deg, beyond 45 deg and target losses per day.
 
 ## Repository layout
 

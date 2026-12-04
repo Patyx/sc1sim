@@ -995,3 +995,9 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .hk-row { display: flex; gap: 14px; padding: 3px 0; font-size: 12px; }
 .hk-key { min-width: 110px; color: var(--cyan); font-family: var(--mono, monospace); }
 .hk-foot { margin-top: 8px; font-size: 10.5px; }
+
+/* phase 36: sweep plan from a file */
+.plan-est { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+.plan-sw td { padding: 1px 6px 1px 0; }
+.plan-now { margin: 4px 0; max-height: 120px; overflow-y: auto; }
+.rbtns a.chip { text-decoration: none; margin-left: 3px; }

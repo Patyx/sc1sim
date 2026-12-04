@@ -7,6 +7,7 @@ import { isModified } from "./Inspector";
 import { drawPlot, PALETTE, type PlotOpts, type Shade, type Trace } from "../lib/plot";
 import type { Level } from "../lib/alarms";
 import { SweepResults, SweepSide, useSweeps } from "./SweepPanel";
+import PlanPanel from "./PlanPanel";
 
 interface RunInfo { id: string; name: string; created_utc: string; duration_s: number; att_model: string; n_overrides: number; head: Record<string, number | null> }
 interface Metric { key: string; label: string; value: number | null; unit: string; group: string }
@@ -69,6 +70,7 @@ export default function ResearchPage() {
       <div className="rpage-side">
         <div className="panel-title">RESEARCH · PARAMETER SWEEPS</div>
         {tabs}
+        <PlanPanel onDone={sw.refresh} />
         <SweepSide status={sw.status} sweeps={sw.sweeps} sel={sw.sel} onSel={sw.setSel} onRefresh={sw.refresh} onErr={setErr} />
         {err && <div className="pp-msg" style={{ padding: "0 10px" }}>{err}</div>}
         <div className="pp-block">

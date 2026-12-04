@@ -1,0 +1,656 @@
+{
+ "name": "SC1 batch 1",
+ "note": "First engineering batch (phase 36). SI units throughout: LTAN and times in s, angles in rad, temperatures in K, capacity in C (1 mAh = 3.6 C). Runs start from release (deployment and detumbling included) unless a sweep overrides it. Sweeps run in this order; cancelling keeps every finished run.",
+ "workers": 6,
+ "defaults": {
+  "att_model": "dynamic",
+  "duration_days": 1
+ },
+ "sweeps": [
+  {
+   "name": "Orbit plane x season",
+   "kind": "grid",
+   "duration_days": 2,
+   "note": "LTAN 6-18 h at both solstices and equinoxes: eclipse, power balance, temperatures, passes.",
+   "params": [
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      21600.0,
+      27000.0,
+      32400.0,
+      37800.0,
+      43200.0,
+      48600.0,
+      54000.0,
+      59400.0,
+      64800.0
+     ]
+    },
+    {
+     "id": "mission.epoch",
+     "label": "date",
+     "values": [
+      "2027-03-20T00:00:00Z",
+      "2027-06-21T00:00:00Z",
+      "2027-09-23T00:00:00Z",
+      "2027-12-21T00:00:00Z"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Power budget",
+   "kind": "oat",
+   "duration_days": 3,
+   "note": "Generation, conversion, storage and the main consumers.",
+   "params": [
+    {
+     "id": "eps.cell_eff",
+     "label": "cell efficiency",
+     "values": [
+      0.2,
+      0.225,
+      0.25,
+      0.275,
+      0.3
+     ]
+    },
+    {
+     "id": "eps.conv_eff",
+     "label": "converter efficiency",
+     "values": [
+      0.8,
+      0.85,
+      0.9,
+      0.95
+     ]
+    },
+    {
+     "ids": [
+      "mppt.zm.efficiency",
+      "mppt.ym.efficiency",
+      "mppt.yp.efficiency",
+      "mppt.xp.efficiency",
+      "mppt.xm.efficiency"
+     ],
+     "label": "MPPT efficiency (all)",
+     "values": [
+      0.8,
+      0.85,
+      0.9,
+      0.95
+     ]
+    },
+    {
+     "id": "battery.capacity",
+     "label": "battery capacity [C]",
+     "values": [
+      2880.0,
+      4320.0,
+      5760.0,
+      7200.0
+     ]
+    },
+    {
+     "id": "radio.p_tx",
+     "label": "radio TX power draw [W]",
+     "values": [
+      2,
+      3,
+      4,
+      5
+     ]
+    },
+    {
+     "id": "obc.p_reduced",
+     "label": "OBC reduced-mode power [W]",
+     "values": [
+      0.08,
+      0.14,
+      0.2,
+      0.3
+     ]
+    },
+    {
+     "id": "radio.beacon_period",
+     "label": "beacon period [s]",
+     "values": [
+      30,
+      60,
+      120,
+      300
+     ]
+    },
+    {
+     "id": "eps.p_housekeeping",
+     "label": "EPS housekeeping [W]",
+     "values": [
+      0.01,
+      0.017,
+      0.03,
+      0.05
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Failures",
+   "kind": "oat",
+   "duration_days": 3,
+   "note": "One wing or the antenna not deployed, one MPPT dead, one panel degraded.",
+   "params": [
+    {
+     "id": "faults.deploy_wing_xp",
+     "label": "wing X+ not deployed",
+     "values": [
+      true
+     ]
+    },
+    {
+     "id": "faults.deploy_antenna",
+     "label": "antenna not deployed",
+     "values": [
+      true
+     ]
+    },
+    {
+     "id": "faults.mppt_dead",
+     "label": "MPPT dead",
+     "values": [
+      "yp",
+      "xp",
+      "zm"
+     ]
+    },
+    {
+     "id": "faults.panel_degraded",
+     "label": "panel degraded",
+     "values": [
+      "wing_xp",
+      "xp",
+      "yp"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Battery insulation x orbit",
+   "kind": "grid",
+   "duration_days": 3,
+   "note": "MLI effective emittance x MLI conductance to the frame, in three orbit planes.",
+   "params": [
+    {
+     "id": "battery.mli_eps",
+     "label": "MLI emittance",
+     "values": [
+      0.02,
+      0.05,
+      0.15,
+      0.4
+     ]
+    },
+    {
+     "id": "thermal.g_battery",
+     "label": "MLI conductance [W/K]",
+     "values": [
+      0.003,
+      0.01,
+      0.03,
+      0.1
+     ]
+    },
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      21600.0,
+      37800.0,
+      43200.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Thermal design",
+   "kind": "oat",
+   "duration_days": 3,
+   "note": "Surface finishes, internal links and the battery heater.",
+   "params": [
+    {
+     "ids": [
+      "face.zp.alpha_finish",
+      "face.zm.alpha_finish",
+      "face.yp.alpha_finish",
+      "face.ym.alpha_finish",
+      "face.xp.alpha_finish",
+      "face.xm.alpha_finish"
+     ],
+     "label": "face absorptivity (all)",
+     "values": [
+      0.2,
+      0.4,
+      0.6,
+      0.85
+     ]
+    },
+    {
+     "ids": [
+      "face.zp.eps_finish",
+      "face.zm.eps_finish",
+      "face.yp.eps_finish",
+      "face.ym.eps_finish",
+      "face.xp.eps_finish",
+      "face.xm.eps_finish"
+     ],
+     "label": "face emissivity (all)",
+     "values": [
+      0.2,
+      0.4,
+      0.6,
+      0.85
+     ]
+    },
+    {
+     "ids": [
+      "wing.xp.alpha_finish",
+      "wing.xm.alpha_finish"
+     ],
+     "label": "wing back absorptivity",
+     "values": [
+      0.2,
+      0.5,
+      0.85
+     ]
+    },
+    {
+     "ids": [
+      "wing.xp.eps_finish",
+      "wing.xm.eps_finish"
+     ],
+     "label": "wing back emissivity",
+     "values": [
+      0.2,
+      0.5,
+      0.85
+     ]
+    },
+    {
+     "ids": [
+      "wing.xp.thermal_link",
+      "wing.xm.thermal_link"
+     ],
+     "label": "wing hinge link [W/K]",
+     "values": [
+      0.002,
+      0.005,
+      0.01,
+      0.02,
+      0.05
+     ]
+    },
+    {
+     "id": "battery.heater_setpoint",
+     "label": "heater setpoint [K]",
+     "values": [
+      268.15,
+      271.15,
+      273.15,
+      276.65,
+      279.15,
+      283.15
+     ]
+    },
+    {
+     "id": "battery.heater_power",
+     "label": "heater power [W]",
+     "values": [
+      0.2,
+      0.35,
+      0.5,
+      0.75,
+      1.0
+     ]
+    },
+    {
+     "id": "thermal.g_obc",
+     "label": "OBC link [W/K]",
+     "values": [
+      0.02,
+      0.05,
+      0.1,
+      0.3,
+      1.0
+     ]
+    },
+    {
+     "id": "thermal.g_radio",
+     "label": "radio link [W/K]",
+     "values": [
+      0.1,
+      0.3,
+      1.0,
+      3.0
+     ]
+    },
+    {
+     "ids": [
+      "face.zp.g_frame",
+      "face.zm.g_frame",
+      "face.yp.g_frame",
+      "face.ym.g_frame",
+      "face.xp.g_frame",
+      "face.xm.g_frame"
+     ],
+     "label": "face-frame link (all) [W/K]",
+     "values": [
+      0.02,
+      0.05,
+      0.1,
+      0.3,
+      1.0
+     ]
+    },
+    {
+     "id": "thermal.eps_interior",
+     "label": "interior emissivity",
+     "values": [
+      0.1,
+      0.4,
+      0.8
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Radio link",
+   "kind": "oat",
+   "duration_days": 2,
+   "note": "Ground station and link budget: margin, link time, capacity per day, packet loss.",
+   "params": [
+    {
+     "id": "gs.antenna_gain",
+     "label": "ground antenna gain [dBi]",
+     "values": [
+      6,
+      9,
+      12,
+      15,
+      18
+     ]
+    },
+    {
+     "id": "radio.tx_power",
+     "label": "satellite TX power [dBm]",
+     "values": [
+      20,
+      24,
+      27,
+      30
+     ]
+    },
+    {
+     "id": "gs.min_elev",
+     "label": "minimum elevation [rad]",
+     "values": [
+      0.0,
+      0.08726646259971647,
+      0.17453292519943295,
+      0.2617993877991494,
+      0.3490658503988659
+     ]
+    },
+    {
+     "id": "gs.rf.pol_rx",
+     "label": "ground polarisation"
+    },
+    {
+     "id": "gs.rf.ext_noise",
+     "label": "local noise at the station [dB]",
+     "values": [
+      0,
+      5,
+      10,
+      15,
+      20
+     ]
+    },
+    {
+     "id": "gs.rf.cable_loss",
+     "label": "ground cable loss [dB]",
+     "values": [
+      0.5,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    {
+     "id": "radio.cable_loss",
+     "label": "satellite cable loss [dB]",
+     "values": [
+      0.2,
+      0.5,
+      1,
+      2
+     ]
+    },
+    {
+     "id": "iono.solar_activity",
+     "label": "solar activity (ionosphere)",
+     "values": [
+      0.5,
+      1.0,
+      1.5,
+      2.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ADCS v1 vs v2",
+   "kind": "grid",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+   ],
+   "note": "v1 = classic, v2 = cone; three pointing modes; 20 random starts (1 deg/s tumble, deployed).",
+   "overrides": {
+    "ops.auto": false,
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "adcs.mode": "level_hold",
+    "adcs.controller": "cone"
+   },
+   "params": [
+    {
+     "id": "adcs.controller",
+     "label": "controller",
+     "values": [
+      "classic",
+      "cone"
+     ]
+    },
+    {
+     "id": "adcs.mode",
+     "label": "mode",
+     "values": [
+      "level_hold",
+      "prograde",
+      "retrograde"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ADCS robustness",
+   "kind": "oat",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "v2 controller, camera level, against disturbances, actuator size and gains.",
+   "overrides": {
+    "ops.auto": false,
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "adcs.mode": "level_hold",
+    "adcs.controller": "cone"
+   },
+   "params": [
+    {
+     "id": "att.res_dipole[*]",
+     "label": "residual dipole per axis [A m2]",
+     "values": [
+      1e-05,
+      3e-05,
+      0.0001,
+      0.0003,
+      0.001
+     ]
+    },
+    {
+     "id": "att.cp[1]",
+     "label": "aero centre-of-pressure offset Y [m]",
+     "values": [
+      0,
+      0.002,
+      0.005,
+      0.01
+     ]
+    },
+    {
+     "id": "adcs.mtq_dipole",
+     "label": "magnetorquer max dipole [A m2]",
+     "values": [
+      0.002,
+      0.005,
+      0.01,
+      0.02,
+      0.05,
+      0.1
+     ]
+    },
+    {
+     "id": "adcs.hold_gain",
+     "label": "hold gain [1/s]",
+     "values": [
+      0.005,
+      0.01,
+      0.02,
+      0.04
+     ]
+    },
+    {
+     "id": "adcs.hold_cone",
+     "label": "tolerance cone [rad]",
+     "values": [
+      0.17453292519943295,
+      0.2617993877991494,
+      0.3490658503988659,
+      0.5235987755982988
+     ]
+    },
+    {
+     "id": "adcs.res_dipole_comp",
+     "label": "residual dipole compensation",
+     "values": [
+      0,
+      0.5,
+      0.9,
+      1.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Detumbling",
+   "kind": "oat",
+   "duration_orbits": 4,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "From release: tip-off rate, B-dot time constant, magnetorquer size.",
+   "params": [
+    {
+     "id": "att.tipoff_rate",
+     "label": "tip-off rate [rad/s]",
+     "values": [
+      0.017453292519943295,
+      0.05235987755982989,
+      0.08726646259971647,
+      0.17453292519943295,
+      0.2617993877991494
+     ]
+    },
+    {
+     "id": "adcs.bdot_tau",
+     "label": "B-dot time constant [s]",
+     "values": [
+      60,
+      120,
+      240,
+      480
+     ]
+    },
+    {
+     "id": "adcs.mtq_dipole",
+     "label": "magnetorquer max dipole [A m2]",
+     "values": [
+      0.005,
+      0.01,
+      0.02,
+      0.05,
+      0.1
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Altitude",
+   "kind": "oat",
+   "duration_days": 2,
+   "note": "Launch altitude: passes, link, eclipse, drag.",
+   "params": [
+    {
+     "id": "orbit.altitude",
+     "label": "altitude [m]",
+     "values": [
+      400000.0,
+      450000.0,
+      500000.0,
+      550000.0,
+      600000.0
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -161,6 +161,9 @@ def create_app(runner: SimRunner) -> FastAPI:
     # Phase 25: parameter sweeps
     from .sweep import register as register_sweep
     register_sweep(app, runner)
+    # Phase 36: sweep plans from a file (batches of sweeps, e.g. overnight)
+    from .plan import register as register_plan
+    register_plan(app, runner)
     # Phase 3 UI endpoints (sky, field, presets, research); before the static catch-all
     from .ui_api import register as register_ui
     register_ui(app, runner)
