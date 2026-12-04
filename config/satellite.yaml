@@ -305,6 +305,7 @@ entities:
       v_nom: {value: 3.7, unit: V, min: 2.5, max: 4.2, desc: "Nominal voltage"}
       soc_init: {value: 80, unit: "%", min: 0, max: 100, desc: "State of charge at ejection"} # ASSUMED
       mli: {value: true, group: thermal, desc: "Wrapped in multi-layer insulation"}
+      mli_eps: {value: 0.05, unit: "-", min: 0.005, max: 1, group: thermal, desc: "MLI effective emittance (radiation between the battery and the faces' inner sides goes through it). Light blanket: ~6 layers of mylar with nylon net, small and with seams: ~0.05; a thick, well-made blanket ~0.01-0.02"} # ASSUMED
       heater_power: {value: 500, unit: mW, min: 0, max: 2000, group: thermal, desc: "Heater power"}
       heater_stages: {value: 0, unit: "-", min: 0, max: 3, group: thermal, desc: "Conversion stages"}
       heater_setpoint: {value: 3.5, unit: degC, min: -20, max: 30, group: thermal, desc: "Thermostat setpoint"}

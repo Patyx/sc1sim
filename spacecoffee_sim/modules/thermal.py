@@ -33,7 +33,7 @@ class ThermalModule(SimModule):
     rate = 5.0
     order = 60
     params_used = ("sc.t_init", "sc.deployed", "sc.body_size", "face.*", "wing.*", "thermal.*", "antenna.*",
-                   "battery.heater_setpoint", "battery.heater_hyst", "battery.heater_enabled", "battery.heater_mode",
+                   "battery.mli", "battery.mli_eps", "battery.heater_setpoint", "battery.heater_hyst", "battery.heater_enabled", "battery.heater_mode",
                    "obc.heater_*", "obc.bleed_*")
 
     def declare(self, tm):
@@ -102,9 +102,15 @@ class ThermalModule(SimModule):
             a_face = {"zp": bx * by, "zm": bx * by, "yp": bx * bz, "ym": bx * bz, "xp": by * bz, "xm": by * bz}
             a_int = np.array(p("thermal.rad_areas"), float)
             w = a_int / a_int.sum() if a_int.sum() > 0 else a_int
+            # phase 32: battery wrapped in MLI: its radiative exchange uses the blanket's effective emittance
+            # (two grey surfaces: 1 / (1/e_mli + 1/e - 1)) instead of the bare interior emissivity
+            e_b = e_eff
+            if p("battery.mli"):
+                em = p("battery.mli_eps")
+                e_b = 1.0 / (1.0 / em + 1.0 / e - 1.0) if em > 0 and e > 0 else 0.0
             for f in _FACES:
                 for j, n in enumerate(_INTERNAL):
-                    a = SIGMA * e_eff * a_face[f] * w[j]
+                    a = SIGMA * (e_b if n == "battery" else e_eff) * a_face[f] * w[j]
                     if a > 0:
                         rad_links.append((NODE[f], NODE[n], a))
         k_rad = np.zeros(N_NODES)

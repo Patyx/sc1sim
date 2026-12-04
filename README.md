@@ -889,6 +889,9 @@ yourself.
   seams, radiator, star tracker with baffle, sun sensors, thrusters, separation ring, connector panel and harness.
 * Phase 31 fix: auroras were missing since phase 26 A: the aurora shader used the Aurora brightness value
   without declaring it, so it failed to compile (two WebGL errors in the browser console) and drew nothing.
+* Phase 32: battery MLI now modelled: `battery.mli_eps` (effective emittance, default 0.05 for a light ~6-layer
+  mylar/nylon-net blanket) sets the battery's radiative exchange with the faces when `battery.mli` is on (before,
+  the battery radiated as bare at eps_interior 0.8). Battery temperature swings are smaller; heater use changes.
 * Phase 33: setup works behind HTTPS inspection (CrowdStrike and similar antivirus, company proxies): uv now also
   trusts the system certificate store (`UV_SYSTEM_CERTS=1` in install.ps1, tools/uv.bat, tools/uv.sh). Before, the
   Python download failed with "invalid peer certificate: UnknownIssuer".
