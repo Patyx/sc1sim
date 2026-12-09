@@ -160,8 +160,13 @@ class EpsModule(SimModule):
         self.cam = (p("camera.p_capture") * p("camera.capture_duty"), f(p("camera.p_capture_stages")))
         man = str(p("vat.manual"))   # phase 5: manual override of the thruster duty
         duty = 1.0 if man in ("on", "prograde") else 0.0 if man == "off" else p("vat.duty")
-        self.vat = (p("vat.p_charge") * duty, f(p("vat.p_charge_stages")))
+        # batch 2b: the charging draw follows the pulse rate: energy per pulse x pulses per second.
+        # All of it is dissipated in the VAT node (load heat), so heat follows the rate too.
+        p_fire = p("vat.e_pulse") * p("vat.pulse_rate")
+        self.vat = (p_fire * duty, f(p("vat.p_charge_stages")))
         self.vat_gated = man == "prograde"    # phase 21: draws only while a charge cycle runs (ops.vat_state)
+        if man == "auto":                      # batch 2b: auto (sequencer or auto thrust task): draw while ops says charging
+            self.vat, self.vat_gated = (p_fire, f(p("vat.p_charge_stages"))), True
         if getattr(self, "i_vst", None) is None:   # -1: no ops module (no gating)
             self.i_vst = self.ctx.tm.offset("ops.vat_state") if "ops.vat_state" in {c.id for c in self.ctx.tm.channels()} else -1
         self.heater = (p("battery.heater_power"), f(p("battery.heater_stages")))

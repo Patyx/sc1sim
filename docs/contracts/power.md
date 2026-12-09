@@ -65,7 +65,7 @@ Shortwave irradiance on surface s: `G_s = S*f*illum_s + a*S*cz*F_s`
 | adcs | channel `adcs.p_demand` | `eps.adcs_stages` (1) | frame |
 | comms | channel `comms.p_demand` | `eps.comms_stages` (0) | radio, heat = P - `comms.p_rf` |
 | camera | `camera.p_capture * camera.capture_duty` | `p_capture_stages` | camera |
-| vat | `vat.p_charge * vat.duty` | `p_charge_stages` | vat |
+| vat | `vat.e_pulse * vat.pulse_rate`, while `ops.vat_state` = charging (manual on: always; off: never) | `p_charge_stages` | vat |
 | heater | `battery.heater_power` while `thermal.heater_on` | `heater_stages` | battery |
 | burn_xp / burn_xm / burn_antenna | `burn_power` while `<entity>.burn_on` | `burn_stages` | face xp / xm / zp |
 

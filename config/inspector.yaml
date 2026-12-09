@@ -184,7 +184,7 @@ entities:
       params: [pulse_rate, impulse_bit, e_pulse]
     - section: Power
       color: green
-      params: [p_charge, duty]
+      params: [p_charge_stages, duty]
       channels: [eps.load_vat.p_batt, thermal.t.vat]
 
   camera:

@@ -69,7 +69,7 @@ def power_report(sim) -> dict:
             f"imaging: capture {P.get('camera.t_capture_small'):g} s (small) / {P.get('camera.t_capture_large'):g} s (large) per image; table value otherwise")
         man = str(g("vat.manual"))
         duty = 1.0 if man == "on" else 0.0 if man == "off" else g("vat.duty")
-        add("vat", "vat", g("vat.p_charge") * duty, mult("vat.p_charge_stages"), f"duty {duty * 100:.0f} %")
+        add("vat", "vat", g("vat.e_pulse") * g("vat.pulse_rate") * duty, mult("vat.p_charge_stages"), f"duty {duty * 100:.0f} %")
         heat_on = ch("thermal.heater_on") > 0.5
         add("heater", "battery", g("battery.heater_power") if heat_on else 0.0, mult("battery.heater_stages"),
             "current thermostat state (" + ("on" if heat_on else "off") + ")")

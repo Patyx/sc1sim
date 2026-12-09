@@ -89,7 +89,8 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         "env.sun_fraction", "env.beta", "env.eclipse",
         # phase 12
         "eps.p_curtailed", "comms.pol_loss", "comms.faraday_deg", "comms.dl.branch", "comms.pk_sent", "comms.pk_lost",
-        "comms.pk_retried", "adcs.est_err", "adcs.est_status", "adcs.auto_task", "att.nadir_b")}
+        "comms.pk_retried", "adcs.est_err", "adcs.est_status", "adcs.auto_task", "att.nadir_b",
+        "ops.vat_state", "ops.vat_impulse", "eps.load_vat.p_batt")}
     br_enum = _ch(sim, "comms.dl.branch").enum or []
     st_enum = _ch(sim, "adcs.est_status").enum or []
     st_sun = st_enum.index("sun-aided") if "sun-aided" in st_enum else -1
@@ -121,6 +122,7 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
     pt = np.full(n_sec, np.nan, dtype=np.float32)
     detumble_met = None
     yz: list[float] = []
+    vat_s = vat_J = 0.0
     orbit_rows: dict[int, list[float]] = {}   # k -> [neg_s, net_J, soc_min, soc_max, curtailed_J]
     # phase 12: link and estimator bookkeeping
     L = dict(view_s=0.0, pol_sum=0.0, far_sum=0.0, far_max=0.0, up_s=0.0)
@@ -145,6 +147,9 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
             orow[0] += 1.0
         orow[1] += gen - cons
         orow[4] += v[o["eps.p_curtailed"]]
+        if v[o["ops.vat_state"]] == 1:          # batch 2b: thruster charging / firing
+            vat_s += 1.0
+        vat_J += v[o["eps.load_vat.p_batt"]]
         orow[2] = min(orow[2], soc); orow[3] = max(orow[3], soc)
         T = v[t_idx]
         np.minimum(t_min, T, out=t_min); np.maximum(t_max, T, out=t_max); t_sum += T
@@ -251,8 +256,8 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         max((r[3] - r[2] for r in late_orbits), default=float("nan")) * 100, "%", "power")
     add("neg_min_per_orbit", "Time with negative net power, per orbit",
         (np.mean([r[0] for r in full_orbits]) / 60.0) if full_orbits else float("nan"), "min", "power")
-    add("neg_orbits", "Orbits with negative net energy",
-        sum(1 for r in full_orbits if r[1] < 0), "-", "power")
+    add("neg_orbits", "Orbits with negative net energy (below -0.01 Wh, battery never full in that orbit)",
+        sum(1 for r in full_orbits if r[1] < -36.0 and r[4] <= 0.0), "-", "power")
     # phase 12: power margin per orbit (full orbits only)
     add("surplus_Wh_orbit", "Excess energy per orbit: harvested - consumed, mean",
         np.mean([r[1] for r in full_orbits]) / 3600 if full_orbits else float("nan"), "Wh", "power")
@@ -303,6 +308,9 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
     add("est_err_max", "Attitude knowledge error, max (after the first fix)", np.degrees(np.max(allk)) if allk else float("nan"), "deg", "adcs")
     add("sun_aided", "Estimator sun-aided time", sun_aided_s / n_sec * 100 if est_on else float("nan"), "%", "adcs")
     add("point_err_med", "Pointing error, median (pointing modes)", float(np.median(ptv)) * 180 / math.pi if ptv.size else float("nan"), "deg", "adcs")
+    add("vat_impulse_day", "Thruster impulse per day", v[o["ops.vat_impulse"]] / days * 1e3, "mN*s", "vat")
+    add("vat_fire_h_day", "Thruster charging / firing time per day", vat_s / 3600.0 / days, "h", "vat")
+    add("vat_Wh_day", "Thruster battery-side energy per day", vat_J / 3600.0 / days, "Wh", "vat")
     add("thrust_y_zenith_med", "Wing side +Y from zenith while thrusting (auto thrust task), median",
         float(np.median(yz)) if yz else float("nan"), "deg", "adcs")
     add("thrust_wings_up_frac", "Share of thrust-task time with +Y within 60 deg of zenith",

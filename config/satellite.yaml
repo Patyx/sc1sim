@@ -545,12 +545,11 @@ entities:
       prograde_cos: {value: 0.9, unit: "-", min: 0, max: 1, group: ops, desc: "Prograde only: a charge cycle starts only when cos(angle between +Z and the orbital velocity) is at least this (0.9 = within about 26 deg)"}
       diameter: {value: 16, unit: mm, min: 2, max: 40, group: geometry, desc: "Anode/cathode assembly diameter (model only)"}
       length: {value: 8, unit: mm, min: 1, max: 40, group: geometry, desc: "Anode/cathode assembly length (model only)"}
-      p_charge: {value: 600, unit: mW, min: 0, max: 3000, group: power, desc: "Load while charging"}
-      p_charge_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
-      duty: {value: 0, unit: "%", min: 0, max: 100, group: power, desc: "Fraction of time firing / charging (a later sequencer drives this)"}
-      e_pulse: {value: 300, unit: mJ, min: 10, max: 2000, desc: "Energy per pulse"}
-      pulse_rate: {value: 1, unit: Hz, min: 0.1, max: 10, desc: "Pulse frequency"}
-      impulse_bit: {value: 10, unit: uN*s, min: 3, max: 50, desc: "Impulse per pulse"} # ASSUMED
+      p_charge_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages (charging draw = e_pulse x pulse_rate while firing)"}
+      duty: {value: 0, unit: "%", min: 0, max: 100, group: power, desc: "Fraction of time firing / charging; used only without the ops module (with it, the draw follows ops.vat_state)"}
+      e_pulse: {value: 300, unit: mJ, min: 10, max: 2000, group: power, desc: "Energy per pulse. Charging draw while firing = e_pulse x pulse_rate (0.6 W at 2 Hz); all of it ends as heat in the VAT node"}
+      pulse_rate: {value: 2, unit: Hz, min: 0.1, max: 10, desc: "Pulse frequency (sets the charging draw and heat with e_pulse)"}
+      impulse_bit: {value: 3, unit: uN*s, min: 0.5, max: 50, desc: "Impulse per pulse"} # ASSUMED
 
   # ======================================================================
   # OPERATING LIMITS (Phase 3 UI). Read by the UI (chart limit lines, alarm
