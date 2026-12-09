@@ -140,16 +140,16 @@
      "id": "eps.q_obc",
      "label": "OBC passive draw [W]",
      "values": [
-      0.01,
-      0.02
+      0.0167,
+      0.0333
      ]
     },
     {
      "id": "eps.q_eps",
      "label": "EPS passive draw [W]",
      "values": [
-      0.01,
-      0.02
+      0.0167,
+      0.0333
      ]
     }
    ]
@@ -158,7 +158,7 @@
    "name": "Power stress: fade x plane x season",
    "kind": "grid",
    "duration_days": 3,
-   "note": "Battery new vs 60 % capacity in each Transporter plane at both solstices.",
+   "note": "Battery new vs 60 % capacity in the 22:30 and 10:30 planes at both solstices (01:30 has the same sun angle as 10:30, mirrored).",
    "params": [
     {
      "id": "battery.capacity",
@@ -173,7 +173,6 @@
      "label": "LTAN [s]",
      "values": [
       81000.0,
-      5400.0,
       37800.0
      ]
     },
@@ -265,7 +264,7 @@
    "name": "Worst case: power",
    "kind": "grid",
    "duration_days": 3,
-   "note": "Everything weak at once, from release: 20 % charge, battery at 80 %, cells 22 %, MPPT Y+ dead, 20 deg/s tip-off, beacon every 30 s. Three planes x both solstices.",
+   "note": "Everything weak at once, from release: 20 % charge, battery at 80 %, cells 22 %, MPPT Y+ dead, 20 deg/s tip-off, beacon every 30 s. 22:30 and 10:30 planes x both solstices.",
    "overrides": {
     "battery.soc_init": 0.2,
     "battery.capacity": 4608.0,
@@ -280,7 +279,6 @@
      "label": "LTAN [s]",
      "values": [
       81000.0,
-      5400.0,
       37800.0
      ]
     },
@@ -298,14 +296,13 @@
    "name": "Thermal re-check",
    "kind": "grid",
    "duration_days": 3,
-   "note": "Nominal design against the real part limits (cells -40/90, battery -20/60 and charge 0/45, camera 0/70, electronics -40/85): three planes x equinox and both solstices.",
+   "note": "Nominal design against the real part limits (cells -40/90, battery -20/60 and charge 0/45, camera 0/70, electronics -40/85): 22:30 and 10:30 planes x equinox and both solstices (01:30 mirrors 10:30).",
    "params": [
     {
      "id": "orbit.ltan",
      "label": "LTAN [s]",
      "values": [
       81000.0,
-      5400.0,
       37800.0
      ]
     },

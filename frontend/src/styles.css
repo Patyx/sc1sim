@@ -885,6 +885,8 @@ table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover td { 
 .sw-mini .sw-line { fill: none; stroke: #5ad1e6; stroke-width: 1.5; }
 .sw-mini .sw-dot { fill: #5ad1e6; }
 .sw-mini .sw-base { stroke: #555f66; stroke-dasharray: 3 3; }
+.sw-mini .sw-axis { stroke: #2a3238; }
+.sw-mini .sw-tick { fill: #8a969e; font-size: 9px; font-family: var(--mono, monospace); }
 /* phase 25: launch cinematic */
 .cine { position: fixed; inset: 0; z-index: 2000; background: #000; }
 .cine-canvas { position: absolute; inset: 0; }

@@ -262,13 +262,13 @@ entities:
       # batch 2: cells shaded by the wrapped antenna while stowed (sc.deployed false)
       stowed_wing_cover: {value: 50, unit: "%", min: 0, max: 100, group: stowed, desc: "Share of each wing's outer cells covered by the wrapped antenna while stowed (one of the two panels)"}
       stowed_zm_cover: {value: 33, unit: "%", min: 0, max: 100, group: stowed, desc: "Share of the Z- (thruster side) cells covered while stowed"}
-      # batch 2: passive draw per subsystem, battery side, on in every mode (regulators, pull-ups, sensors idle, leakage); guessed from the block diagram, to be measured
-      q_eps: {value: 5, unit: mW, min: 0, max: 100, group: passive, desc: "EPS passive draw: fuel gauge MAX17055, buck-boost TPS631000 quiescent, MPPT controllers, eFuses, thermistor dividers"} # ASSUMED
-      q_adcs: {value: 4.5, unit: mW, min: 0, max: 100, group: passive, desc: "ADCS passive draw: IMU and magnetometer idle, DRV8838 sleep, sun-sensor amplifiers"} # ASSUMED
-      q_obc: {value: 5, unit: mW, min: 0, max: 100, group: passive, desc: "OBC and payload passive draw: 1.1 V regulator, watchdog TPS3850 + TPL5010, flash and microSD standby, radiation sensor charge amp"} # ASSUMED
-      q_radio: {value: 0.5, unit: mW, min: 0, max: 100, group: passive, desc: "Radio passive draw (module leakage, load switch)"} # ASSUMED
-      q_camera: {value: 0.1, unit: mW, min: 0, max: 100, group: passive, desc: "Camera passive draw (switched off)"} # ASSUMED
-      q_vat: {value: 0.1, unit: mW, min: 0, max: 100, group: passive, desc: "Thruster electronics passive draw (LT3461A shut down)"} # ASSUMED
+      # batch 2: passive draw per subsystem, battery side, on in every mode (regulators, pull-ups, sensors idle, leakage); guessed from the block diagram plus 2/3 margin, to be measured
+      q_eps: {value: 8.3, unit: mW, min: 0, max: 100, group: passive, desc: "EPS passive draw: fuel gauge MAX17055, buck-boost TPS631000 quiescent, MPPT controllers, eFuses, thermistor dividers"} # ASSUMED
+      q_adcs: {value: 7.5, unit: mW, min: 0, max: 100, group: passive, desc: "ADCS passive draw: IMU and magnetometer idle, DRV8838 sleep, sun-sensor amplifiers"} # ASSUMED
+      q_obc: {value: 8.3, unit: mW, min: 0, max: 100, group: passive, desc: "OBC and payload passive draw: 1.1 V regulator, watchdog TPS3850 + TPL5010, flash and microSD standby, radiation sensor charge amp"} # ASSUMED
+      q_radio: {value: 0.83, unit: mW, min: 0, max: 100, group: passive, desc: "Radio passive draw (module leakage, load switch)"} # ASSUMED
+      q_camera: {value: 0.17, unit: mW, min: 0, max: 100, group: passive, desc: "Camera passive draw (switched off)"} # ASSUMED
+      q_vat: {value: 0.17, unit: mW, min: 0, max: 100, group: passive, desc: "Thruster electronics passive draw (LT3461A shut down)"} # ASSUMED
       loss_node: {value: frame, options: [frame, obc, battery, zp, zm, yp, ym, xp, xm], group: thermal, desc: "Thermal node heated by MPPT and converter losses (and housekeeping, ADCS)"} # ASSUMED
   mppt.zm:
     name: MPPT Z-
@@ -425,7 +425,7 @@ entities:
       detumble_next: {value: level_hold, options: [level_hold, field_point, cartwheel, sun_spin, auto, stay], group: control, desc: "After detumble completes: switch to this mode, or stay in detumble"} # ASSUMED
       p_sensors: {value: 5, unit: mW, min: 0, max: 200, group: power, desc: "Sensor load"} # ASSUMED
       p_sensors_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"} # ASSUMED
-      mtq_power: {value: 200, unit: mW, min: 0, max: 1000, group: power, desc: "Magnetorquer full drive, per axis"}
+      mtq_power: {value: 300, unit: mW, min: 0, max: 1000, group: power, desc: "Magnetorquer full drive, per axis (rod: 2000 turns 0.14 mm on a 3x30 mm soft-iron core, about 33 ohm at 20 degC, 3.3 V: ~330 mW)"}
       mtq_stages: {value: 1, unit: "-", min: 0, max: 3, group: power, desc: "Conversion stages"}
       mtq_dipole: {value: 0.05, unit: A*m^2, min: 0, max: 0.5, desc: "Max dipole per axis"}
       mtq_on_frac: {value: 80, unit: "%", min: 5, max: 100, desc: "Fraction of each control period the torquers are on (magnetometer sampled in the off part)"} # ASSUMED

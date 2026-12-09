@@ -282,24 +282,39 @@ function pct(r: { score: number }) {
   return v >= 1000 ? "×" + (r.score).toFixed(0) : v.toFixed(v < 10 ? 1 : 0) + " %";
 }
 
+/** Compact axis label: 3 significant digits, no trailing zeros. */
+function tick(x: number): string {
+  if (!isFinite(x)) return "—";
+  const a = Math.abs(x);
+  if (a !== 0 && (a >= 1e5 || a < 1e-2)) return x.toExponential(1);
+  return String(Number(x.toPrecision(3)));
+}
+
 function Mini({ row, k }: { row: ImpRow; k: string }) {
   const pts = row.values.filter((v) => v[1] != null) as [number | string | boolean, number][];
   const num = pts.every((v) => typeof v[0] === "number");
   const xs = pts.map((v, i) => (num ? (xDisp(k, v[0]) as number) : i));
   const ys = pts.map((v) => v[1]);
-  const W = 150, H = 34;
+  // plot box inside a left gutter (y max / min labels) and a bottom band (x value labels)
+  const W = 220, H = 52, L = 44, R = 6, T = 4, B = 14;
   let x0 = Math.min(...xs), x1 = Math.max(...xs);
   if (x1 === x0) { x0 -= 1; x1 += 1; }
   let y0 = Math.min(...ys, row.base ?? Infinity), y1 = Math.max(...ys, row.base ?? -Infinity);
-  if (y1 === y0) { y0 -= 1; y1 += 1; }
-  const X = (x: number) => 4 + (x - x0) / (x1 - x0) * (W - 8);
-  const Y = (y: number) => H - 4 - (y - y0) / (y1 - y0) * (H - 8);
+  const flat = y1 === y0;
+  if (flat) { y0 -= 1; y1 += 1; }
+  const X = (x: number) => L + 4 + (x - x0) / (x1 - x0) * (W - L - R - 8);
+  const Y = (y: number) => H - B - 3 - (y - y0) / (y1 - y0) * (H - T - B - 6);
   const d = xs.map((x, i) => `${i ? "L" : "M"}${X(x).toFixed(1)} ${Y(ys[i]).toFixed(1)}`).join(" ");
+  const xl = (i: number) => (num ? tick(xs[i]) : String(pts[i][0]));
   return (
     <svg width={W} height={H} className="sw-mini">
-      {row.base != null && <line x1={0} x2={W} y1={Y(row.base)} y2={Y(row.base)} className="sw-base" />}
+      <line x1={L} x2={L} y1={T} y2={H - B} className="sw-axis" />
+      <text x={L - 4} y={T + 7} className="sw-tick" textAnchor="end">{tick(flat ? y1 - 1 : y1)}</text>
+      {!flat && <text x={L - 4} y={H - B - 1} className="sw-tick" textAnchor="end">{tick(y0)}</text>}
+      {row.base != null && <line x1={L} x2={W} y1={Y(row.base)} y2={Y(row.base)} className="sw-base" />}
       <path d={d} className="sw-line" />
       {xs.map((x, i) => <circle key={i} cx={X(x)} cy={Y(ys[i])} r={2} className="sw-dot"><title>{`${num ? fmtNum(x) : String(pts[i][0])}: ${fmtNum(ys[i])}`}</title></circle>)}
+      {xs.map((x, i) => <text key={"x" + i} x={X(x)} y={H - 2} className="sw-tick" textAnchor="middle">{xl(i)}</text>)}
     </svg>
   );
 }
