@@ -39,7 +39,7 @@ def test_face_normal_to_sun_gives_flux_area_eff_mppt():
     from spacecoffee_sim.physics.attmath import dcm_to_q, triad
     sim = Simulation(module_classes=PHASE2)
     sim.start_mission({"att.model": "ideal", "adcs.mode": "detumble", "thermal.albedo": 0.0,
-                       "eps.cell_eff_tcoef": 0.0, "battery.soc_init": 0.5})
+                       "eps.cell_eff_tcoef": 0.0, "eps.mppt_tcoef": 0.0, "battery.soc_init": 0.5})
     r = sim.tm.get("orbit.r_eci")
     sim.module("attitude").q = dcm_to_q(triad((0.0, 1.0, 0.0), (0.0, 0.0, 1.0),
                                               tuple(sim.tm.get("env.sun_eci")), tuple(-r / np.linalg.norm(r))))

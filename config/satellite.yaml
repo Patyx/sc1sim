@@ -256,6 +256,7 @@ entities:
       p_housekeeping_stages: {value: 0, unit: "-", min: 0, max: 3, desc: "Conversion stages"}
       cell_eff_tcoef: {value: -0.0025, unit: 1/K, min: -0.02, max: 0, desc: "Relative change of cell efficiency per K above cell_t_ref"} # ASSUMED
       cell_t_ref: {value: 25, unit: degC, min: -50, max: 100, desc: "Temperature at which cell_eff applies"} # ASSUMED
+      mppt_tcoef: {value: -0.0005, unit: 1/K, min: -0.01, max: 0.01, desc: "Relative change of MPPT efficiency per K above 25 degC, at the eps.loss_node temperature"} # ASSUMED
       mppt_min_input: {value: 5, unit: mW, min: 0, max: 200, desc: "MPPT start-up minimum: an MPPT whose cell input is below this delivers nothing (its cells give 0)"} # ASSUMED
       adcs_stages: {value: 1, unit: "-", min: 0, max: 3, desc: "Conversion stages for adcs.p_demand"}
       comms_stages: {value: 0, unit: "-", min: 0, max: 3, desc: "Conversion stages for comms.p_demand"}
@@ -310,10 +311,15 @@ entities:
     kind: subsystem
     parent: subsystems
     group: power
-    desc: Li-ion 18350, 1600 mAh, 3.7 V nominal (5.92 Wh), wrapped in MLI.
+    desc: Li-ion 18350 (Keeppower UH1835P2), 1600 mAh, 3.6 V nominal (5.76 Wh), wrapped in MLI.
     params:
       capacity: {value: 1600, unit: mAh, min: 100, max: 5000, desc: "Rated capacity"}
-      v_nom: {value: 3.7, unit: V, min: 2.5, max: 4.2, desc: "Nominal voltage"}
+      v_nom: {value: 3.6, unit: V, min: 2.5, max: 4.2, desc: "Nominal voltage (UH1835P2 datasheet)"}
+      fade_per_100: {value: 4, unit: "%", min: 0, max: 50, desc: "Capacity lost per 100 equivalent full cycles (linear; 18350 cells typically keep ~80 % after 500 full cycles; shallow LEO cycles fade slower)"} # ASSUMED
+      cycles_init: {value: 10, unit: "-", min: 0, max: 2000, desc: "Equivalent full cycles before ejection (tests, storage top-ups)"} # ASSUMED
+      cap_tcoef: {value: 0.6, unit: "%", min: 0, max: 3, desc: "Usable charge lost per K below 25 degC (cold voltage sag reaches the cutoff earlier; ~27 % at -20 degC)"} # ASSUMED
+      r_int: {value: 50, unit: mOhm, min: 0, max: 1000, desc: "Internal resistance at 25 degC (UH1835P2: 50 mOhm or less); I^2 R heats the battery"}
+      r_tcoef: {value: 0.03, unit: 1/K, min: 0, max: 0.2, desc: "Internal resistance growth below 25 degC: R = r_int x exp(r_tcoef x (25 - T)) (x3.9 at -20 degC)"} # ASSUMED
       soc_init: {value: 30, unit: "%", min: 0, max: 100, desc: "State of charge at ejection (30 %: safe storage charge; the kill switches hold the draw to microamps until ejection)"}
       mli: {value: true, group: thermal, desc: "Wrapped in multi-layer insulation"}
       mli_eps: {value: 0.05, unit: "-", min: 0.005, max: 1, group: thermal, desc: "MLI effective emittance (radiation between the battery and the faces' inner sides goes through it). Light blanket: ~6 layers of mylar with nylon net, small and with seams: ~0.05; a thick, well-made blanket ~0.01-0.02"} # ASSUMED
@@ -496,7 +502,8 @@ entities:
       auto_pass_cone: {value: 25, unit: deg, min: 1, max: 90, group: auto, desc: "auto mode: pass tolerance (antenna X vs the Yagi element); the torquers only correct beyond half of it"}
       auto_pass_camera: {value: down, options: [down, free], group: auto, desc: "auto mode, passes: the roll about the antenna axis turns the camera as far down as it goes (down), or is left where it is (free: less turning)"}
       auto_thrust_cone: {value: 15, unit: deg, min: 1, max: 60, group: auto, desc: "auto mode: thrust tolerance (+Z vs the velocity); also the firing gate when auto_thrust drives the thruster"}
-      auto_thrust_roll: {value: wings_up, options: [wings_up, free], group: auto, desc: "auto mode, thrust: roll about the thrust axis. wings_up: nudged so +Y (wing cells) faces zenith and the plate Y- faces nadir; free: left where it is (gravity gradient settles either way up)"}
+      auto_thrust_roll: {value: flip, options: [flip, wings_up, free], group: auto, desc: "auto mode, thrust: roll about the thrust axis. flip: kept where it is, but rolled over 180 deg to bring the wings (+Y) up whenever they face down and the torquers have authority about the thrust axis (flip_authority); wings_up: small nudges toward wings up (batch 2, no effect); free: left where it is (gravity gradient settles either way up)"}
+      flip_authority: {value: 0.85, unit: "-", min: 0.1, max: 1, group: auto, desc: "Roll flip: start only when the field across the thrust axis is at least this share of the field (1 = field perpendicular to the thrust axis, full torque about it)"} # ASSUMED
       auto_thrust_soc: {value: 60, unit: "%", min: 0, max: 100, group: auto, desc: "auto mode: thrust only above this state of charge"} # ASSUMED
       auto_cruise_cone: {value: 15, unit: deg, min: 1, max: 90, group: auto, desc: "auto mode: cruise tolerance (antenna level, camera tilt)"} # ASSUMED
       auto_view_half: {value: 55, unit: deg, min: 5, max: 90, group: auto, desc: "auto mode: half of the camera's field of view (110 deg camera): in cruise the camera is tilted so the horizon sits at the edge of the view (from 525 km: 67.5 - 55 = 12.5 deg from nadir)"}
@@ -511,13 +518,34 @@ entities:
       slew_band: {value: 0.3, unit: deg/s, min: 0.01, max: 10, group: "ADCS tuning", desc: "Slew: full authority until the rate is within this of the planned rate, then proportional"} # ASSUMED
       att_knowledge_err: {value: 1.0, unit: deg, min: 0, max: 30, group: sensors, desc: "Attitude knowledge error, 1-sigma per axis, white per control period (no estimator modelled)"} # ASSUMED
       mag_noise: {value: 0.1, unit: uT, min: 0, max: 10, group: sensors, desc: "Magnetometer white noise, 1-sigma per axis"} # ASSUMED
-      gyro_noise: {value: 0.01, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro white noise, 1-sigma per axis"} # ASSUMED
+      gyro_noise: {value: 0.01, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro white noise, 1-sigma per axis (used when gyro_part = custom)"} # ASSUMED
       gyro_bias: {value: 0.02, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro bias, 1-sigma per axis (drawn at mission start)"} # ASSUMED
       css_axes: {value: "+X,+Y,+Z", type: str, group: sensors, desc: "Normals of the coarse sun sensor photodiodes: any number (1-12) of comma-separated signed body axes, e.g. +X,-X,+Y,-Y,+Z,-Z (adcs.css lists them in this order)"} # ASSUMED
       mag_bias: {value: [0, 0, 0], unit: uT, min: -100, max: 100, group: sensors, desc: "Magnetometer hard-iron bias (fixed offset per body axis, not known to the filter)"} # ASSUMED
       gyro_bias_tc: {value: 0.015, unit: deg/s/K, min: 0, max: 0.2, group: sensors, desc: "Gyro bias drift with temperature (OBC board node, from 25 degC), along a random fixed direction. ISM330IS class +-0.015, ISM330DHCX +-0.005"} # ASSUMED
       mag_bias_tc: {value: 0.0024, unit: uT/K, min: 0, max: 1, group: sensors, desc: "Magnetometer offset drift with temperature (OBC board node, from 25 degC), random fixed direction. MMC5983MA: 3 mG over -40..85 degC"} # ASSUMED
-      mtq_remanence: {value: 0.1, unit: "%", min: 0, max: 20, group: sensors, desc: "Iron-core torquer remanence left after the degauss, 1-sigma per coil as a share of mtq_dipole; redrawn after each firing, kept until the coil fires again. Adds to the residual dipole and biases the magnetometer"} # ASSUMED
+      mtq_remanence: {value: 0.05, unit: "%", min: 0, max: 20, group: sensors, desc: "Iron-core torquer remanence left after the degauss, random part, 1-sigma per coil as a share of mtq_dipole; redrawn after each firing (plus the systematic part mtq_rem_sys), kept until the coil fires again. Adds to the residual dipole and biases the magnetometer"} # ASSUMED
+      mtq_rem_sys: {value: 0.05, unit: "%", min: 0, max: 20, group: sensors, desc: "Remanence after the degauss, systematic part (share of mtq_dipole) with the sign of the degauss's last step: drive sign x (-1)^degauss_steps. Measure on the bench: fire, degauss, read the magnetometer, both polarities"} # ASSUMED
+      degauss_steps: {value: 8, unit: "-", min: 0, max: 20, group: sensors, desc: "Degauss after every firing: alternating steps halving each time (100 %, -50 %, 25 %...). They take part of the torquer on-time; 0 = no degauss time modelled"} # ASSUMED
+      degauss_step: {value: 30, unit: ms, min: 1, max: 200, group: sensors, desc: "Length of one degauss step (coil L/R about 1.7 ms, solid-core eddy currents 5-25 ms)"} # ASSUMED
+      loop_k_solar: {value: 2, unit: uT, min: 0, max: 100, group: magnetics, desc: "Current loops: field at the magnetometer per amp of each MPPT's array current (uT per A; fixed random direction per array). Side-by-side go and return traces ~0.3, a loop around a panel edge ~20. Measure: drive a known current into each array input and read the magnetometer"} # ASSUMED
+      loop_k_batt: {value: 2, unit: uT, min: 0, max: 100, group: magnetics, desc: "Current loops: field at the magnetometer per amp of battery current (uT per A)"} # ASSUMED
+      loop_k_radio: {value: 2, unit: uT, min: 0, max: 100, group: magnetics, desc: "Current loops: field at the magnetometer per amp of radio supply current (uT per A; TX bursts ~0.6 A)"} # ASSUMED
+      loop_a_solar: {value: 200, unit: mm^2, min: 0, max: 10000, group: magnetics, desc: "Current loops: effective loop area of each array's wiring (dipole per amp; adds to the residual dipole)"} # ASSUMED
+      loop_a_batt: {value: 200, unit: mm^2, min: 0, max: 10000, group: magnetics, desc: "Current loops: effective loop area of the battery leads"} # ASSUMED
+      loop_a_radio: {value: 200, unit: mm^2, min: 0, max: 10000, group: magnetics, desc: "Current loops: effective loop area of the radio supply"} # ASSUMED
+      mag_fusion: {value: fused, options: [fused, raw], group: estimator, desc: "Field used by the controllers and the estimator. fused: magnetometer fused with the gyro and the field-model strength, which tracks and removes the torquer remanence offset (resets a coil's offset after it fires). raw: the magnetometer reading as it is (batch 2 behaviour)"}
+      fkf_turn: {value: 0.1, unit: uT, min: 0.001, max: 10, group: estimator, desc: "Field fusion: how fast the Earth field may turn in inertial space, uT per sqrt(s) (orbital rate x field ~0.05 uT/s)"} # ASSUMED
+      fkf_model_err: {value: 0.5, unit: uT, min: 0.01, max: 10, group: estimator, desc: "Field fusion: error of the field-model strength at the orbit position (IGRF + position error)"} # ASSUMED
+      est_flip_check: {value: true, group: estimator, desc: "Flip check: when the estimate stays more than est_flip_angle from the sensors for est_flip_time, restart it from field + Sun (sunlit) or re-open its attitude uncertainty (eclipse). Off: batch 2 behaviour"}
+      est_flip_angle: {value: 30, unit: deg, min: 5, max: 120, group: estimator, desc: "Flip check threshold"} # ASSUMED
+      est_flip_time: {value: 3, unit: s, min: 0.2, max: 120, group: estimator, desc: "Flip check: how long the estimate must stay off before it is corrected"} # ASSUMED
+      gyro_part: {value: ISM330IS, options: [ISM330IS, ISM330DHCX, custom], group: sensors, desc: "Gyro preset. ISM330IS (standard): ~7 mdps/sqrt(Hz), 0.015 dps/K drift (assumed, same class). ISM330DHCX (industrial): 5 mdps/sqrt(Hz), 0.005 dps/K (datasheet). custom: gyro_noise and gyro_bias_tc as set"}
+      gyro_bw: {value: 2.5, unit: Hz, min: 0.1, max: 200, group: sensors, desc: "Gyro output bandwidth (digital low-pass); per-sample noise = noise density x sqrt(bandwidth). Presets only"} # ASSUMED
+      gyro_tc_cal: {value: true, group: sensors, desc: "Ground calibration of the gyro drift: firmware subtracts a bench-measured bias-vs-temperature curve; what is left is gyro_tc_residual"}
+      gyro_tc_residual: {value: 20, unit: "%", min: 0, max: 100, group: sensors, desc: "Drift left after the ground calibration (curve error, hysteresis, temperature gradient to the sensor)"} # ASSUMED
+      est_bias_auto: {value: true, group: estimator, desc: "Let the filter's bias estimate move as fast as the drift left after calibration can (est_bias_walk raised to drift x est_temp_rate x sqrt(600 s) when that is larger)"}
+      est_temp_rate: {value: 0.005, unit: K/s, min: 0, max: 0.1, group: estimator, desc: "Typical rate of change of the sensor board temperature, for est_bias_auto"} # ASSUMED
       mag_mtq_dist: {value: 25, unit: mm, min: 5, max: 100, group: sensors, desc: "Magnetometer distance from the torquer cores (on-axis dipole field: 2e-7 m / d^3)"} # ASSUMED
       mag_bias_rand: {value: 0, unit: uT, min: 0, max: 50, group: sensors, desc: "Magnetometer random bias, 1-sigma per axis, drawn at mission start (on top of mag_bias)"} # ASSUMED
       mag_scale: {value: [0, 0, 0], unit: "%", min: -20, max: 20, group: sensors, desc: "Magnetometer scale-factor error per axis (soft iron / gain)"} # ASSUMED

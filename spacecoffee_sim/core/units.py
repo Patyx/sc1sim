@@ -43,6 +43,8 @@ _TABLE: dict[str, tuple[str, float, float]] = {
     "uN*s": ("N*s", 1e6, 0.0),
     "uT": ("T", 1e6, 0.0),
     "uT/K": ("T/K", 1e6, 0.0),
+    "K/s": ("K/s", 1.0, 0.0),
+    "mOhm": ("Ohm", 1e3, 0.0),
     "deg/s/K": ("rad/s/K", 180.0 / math.pi, 0.0),
     "nT": ("T", 1e9, 0.0),
     "uN*m": ("N*m", 1e6, 0.0),

@@ -90,7 +90,8 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         # phase 12
         "eps.p_curtailed", "comms.pol_loss", "comms.faraday_deg", "comms.dl.branch", "comms.pk_sent", "comms.pk_lost",
         "comms.pk_retried", "adcs.est_err", "adcs.est_status", "adcs.auto_task", "att.nadir_b",
-        "ops.vat_state", "ops.vat_impulse", "eps.load_vat.p_batt")}
+        "ops.vat_state", "ops.vat_impulse", "eps.load_vat.p_batt", "ops.deployed", "ops.mode",
+        "adcs.roll_flips", "adcs.est_resets", "eps.batt_cycles", "eps.batt_capacity", "eps.batt_cold_lock", "eps.batt_r")}
     br_enum = _ch(sim, "comms.dl.branch").enum or []
     st_enum = _ch(sim, "adcs.est_status").enum or []
     st_sun = st_enum.index("sun-aided") if "sun-aided" in st_enum else -1
@@ -123,6 +124,16 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
     detumble_met = None
     yz: list[float] = []
     vat_s = vat_J = 0.0
+    # batch 2b: per-orbit error integrals, filter flips, release time, 30 s trace
+    pt_int: dict[int, float] = {}      # orbit -> integral of pointing error over pointing time [rad s]
+    est_int: dict[int, float] = {}     # orbit -> integral of the knowledge error [rad s]
+    flips, flip_on = 0, False
+    release_met = None
+    lock_max = r_max = 0.0
+    cyc0 = None
+    TR = 30
+    trace = {"t_min": [], "point_deg": [], "est_deg": [], "sun": [], "task": [], "mode": []}
+    tr_acc = [0.0, 0, 0.0, 0, 0.0]     # point sum, point n, est sum, est n, sun sum
     orbit_rows: dict[int, list[float]] = {}   # k -> [neg_s, net_J, soc_min, soc_max, curtailed_J]
     # phase 12: link and estimator bookkeeping
     L = dict(view_s=0.0, pol_sum=0.0, far_sum=0.0, far_max=0.0, up_s=0.0)
@@ -176,6 +187,31 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
             detumble_met = met
         if int(round(v[o["adcs.mode"]])) in point_codes:
             pt[sec] = v[o["adcs.point_err"]]
+            pt_int[k] = pt_int.get(k, 0.0) + v[o["adcs.point_err"]]
+            tr_acc[0] += v[o["adcs.point_err"]]; tr_acc[1] += 1
+        est_ok = int(round(v[o["adcs.est_status"]])) != st_init
+        if est_ok:
+            ee = v[o["adcs.est_err"]]
+            est_int[k] = est_int.get(k, 0.0) + ee
+            tr_acc[2] += ee; tr_acc[3] += 1
+            if ee > math.pi / 2 and not flip_on:     # a flip: the estimate more than 90 deg off
+                flips += 1
+            flip_on = ee > math.pi / 2 if not flip_on else ee > math.pi / 4
+        tr_acc[4] += sf
+        if (sec + 1) % TR == 0:
+            trace["t_min"].append(round((met - TR / 2) / 60.0, 2))
+            trace["point_deg"].append(round(math.degrees(tr_acc[0] / tr_acc[1]), 1) if tr_acc[1] else None)
+            trace["est_deg"].append(round(math.degrees(tr_acc[2] / tr_acc[3]), 1) if tr_acc[3] else None)
+            trace["sun"].append(round(tr_acc[4] / TR, 2))
+            trace["task"].append(int(round(v[o["adcs.auto_task"]])))
+            trace["mode"].append(int(round(v[o["adcs.mode"]])))
+            tr_acc[:] = [0.0, 0, 0.0, 0, 0.0]
+        if sec % 10 == 0:
+            lock_max = max(lock_max, v[o["eps.batt_cold_lock"]]); r_max = max(r_max, v[o["eps.batt_r"]])
+            if cyc0 is None:
+                cyc0 = v[o["eps.batt_cycles"]]
+        if release_met is None and min(v[o["ops.deployed"]:o["ops.deployed"] + 3]) > 0.5:
+            release_met = met
         if v[o["adcs.auto_task"]] == 3:      # batch 2: wings (+Y) vs zenith while thrusting
             yz.append(math.degrees(math.acos(max(-1.0, min(1.0, -v[o["att.nadir_b"] + 1])))))
         # passes
@@ -246,6 +282,8 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
 
     add("gen_avg", "Generation, average", E["gen"] / n_sec * 1e3, "mW", "power")
     add("cons_avg", "Consumption, average", E["cons"] / n_sec * 1e3, "mW", "power")
+    add("avail_avg", "Available power: generation + curtailed (what the cells could deliver), average",
+        (E["gen"] + sum(r[4] for r in orbit_rows.values())) / n_sec * 1e3, "mW", "power")
     add("net_avg", "Net (generation - consumption), average", (E["gen"] - E["cons"]) / n_sec * 1e3, "mW", "power")
     add("batt_net_avg", "Battery terminal power, average", E["net"] / n_sec * 1e3, "mW", "power")
     add("soc_min", "State of charge, minimum", soc_min * 100, "%", "power")
@@ -323,7 +361,26 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
     fin = np.isfinite(pt)
     up = fin[1:] & fin[:-1] & (pt[1:] > D45) & (pt[:-1] <= D45)
     add("point_losses_day", "Losses of the target (> 45 deg), per day", float(up.sum()) / days if ptv.size else float("nan"), "1/day", "adcs")
-    add("detumble_min", "Time to detumble", detumble_met / 60 if detumble_met is not None else float("nan"), "min", "adcs")
+    add("detumble_min", "Time to detumble, from ejection", detumble_met / 60 if detumble_met is not None else float("nan"), "min", "adcs")
+    add("detumble_after_release_min", "Time to detumble, from the release (0 if already detumbled; from ejection if never released)",
+        (max(0.0, detumble_met - (release_met or 0.0)) / 60) if detumble_met is not None else float("nan"), "min", "adcs")
+    add("release_min", "Release (antenna and wings) after ejection", release_met / 60 if release_met is not None else float("nan"), "min", "ops")
+    # batch 2b: errors integrated over each full orbit (pointing: over pointing time only)
+    fo = [kk for kk in range(int(n_sec // period))]
+    add("point_err_int_orbit", "Pointing error integrated over an orbit, mean of full orbits",
+        float(np.mean([pt_int.get(kk, 0.0) for kk in fo])) * 180 / math.pi / 60 if fo and pt_int else float("nan"), "deg*min", "adcs")
+    add("point_err_int_orbit_max", "Pointing error integrated over an orbit, worst full orbit",
+        max((pt_int.get(kk, 0.0) for kk in fo), default=float("nan")) * 180 / math.pi / 60 if pt_int else float("nan"), "deg*min", "adcs")
+    add("est_err_int_orbit", "Knowledge error integrated over an orbit, mean of full orbits",
+        float(np.mean([est_int.get(kk, 0.0) for kk in fo])) * 180 / math.pi / 60 if fo and est_int else float("nan"), "deg*min", "adcs")
+    add("est_resets", "Estimator flip corrections (flip check)", v[o["adcs.est_resets"]], "-", "adcs")
+    add("roll_flips", "Roll flips completed in auto thrusting", v[o["adcs.roll_flips"]], "-", "adcs")
+    add("batt_cycles_day", "Battery equivalent full cycles per day", (v[o["eps.batt_cycles"]] - (cyc0 or 0.0)) / days, "1/day", "power")
+    add("batt_capacity_end", "Battery capacity at the end (after cycle fade)", v[o["eps.batt_capacity"]] / 3600, "Wh", "power")
+    add("batt_cold_lock_max", "Battery charge locked by cold, most", lock_max * 100, "%", "power")
+    add("batt_r_max", "Battery internal resistance, highest", r_max * 1e3, "mOhm", "power")
+    add("est_flips", "Filter flips: times the estimate went more than 90 deg wrong", flips, "-", "adcs")
+    add("est_flips_day", "Filter flips per day", flips / days, "1/day", "adcs")
     add("adcs_Wh", "ADCS energy (battery side)", E["adcs_J"] / 3600, "Wh", "adcs")
     add("mtq_Wh", "Magnetorquer energy (at the load)", E["mtq_J"] / 3600, "Wh", "adcs")
     add("eclipse_frac", "Eclipse fraction (1 - mean Sun fraction)", (1 - sun_sum / n_sec) * 100, "%", "orbit")
@@ -353,6 +410,7 @@ def _run(cfg_dir, overrides, duration, att_model, out: Path, name, progress, can
         "epoch": str(p.get("mission.epoch")), "seed": int(p.get("mission.seed")),
         "overrides": overrides, "wall_s": time.time() - t_wall0,
         "summary": S, "passes": passes, "units": units, "limits": limits, "series": series,
+        "trace": trace, "trace_modes": mode_enum, "trace_tasks": _ch(sim, "adcs.auto_task").enum or [],
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "run.json").write_text(json.dumps(doc, allow_nan=False, default=_nan_none), encoding="utf-8")

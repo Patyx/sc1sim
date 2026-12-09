@@ -28,11 +28,18 @@ from ..core.module import SimModule
 from ..physics.attmath import (AXES, AXIS_MODES, HOLD_MODES, MODES, M_CART, M_DETUMBLE, M_FIELD, M_LEVEL, M_MANUAL, M_OFF,
                                M_AUTO, M_SUNSPIN, Pointing, angle, from_columns,
                                cross, dcm_to_q, dot, mtxv, q_angle, q_axis_angle, q_to_dcm, qconj, qmul)
+from ..physics.estimator import FieldKf, attitude_error  # batch 2b: gyro + magnetometer field fusion, flip check
+from ..physics.attmath import dcm_to_q, triad  # batch 2b
 from ..physics.estimator import (ST_GYRO, ST_INIT, ST_MAG, ST_SUN, ST_TRUTH, STATUS as EST_STATUS, Mekf,  # phase 11 D
                                  attitude_error, css_sun_vector, unit)
 
 CSS_MAX = 12          # phase 12: most photodiodes adcs.css_axes may list (size of adcs.css)
 MANUAL = {"negative": -1.0, "off": 0.0, "positive": 1.0}
+# batch 2b: gyro presets: (noise density deg/s/sqrt(Hz), bias drift deg/s per K). ISM330IS: no
+# density in the datasheet, a WE IMU of the same class gives 3.8 typ / 11 max mdps/sqrt(Hz) and
+# +-0.015 dps/K (ASSUMED). ISM330DHCX: 5 mdps/sqrt(Hz), +-0.005 dps/K (datasheet).
+GYRO_PRESETS = {"ISM330IS": (0.007, 0.015), "ISM330DHCX": (0.005, 0.005)}
+FLIP_STEP = 2.0      # batch 2b: roll flip, largest X-target step as a share of auto_thrust_cone
 ROLL_STEP = 0.75     # batch 2: auto thrust roll nudge, largest target step as a share of auto_thrust_cone
 ROLL_GATE = 0.5      # batch 2: the roll is nudged only while +Z is within this share of auto_thrust_cone
 
@@ -95,6 +102,13 @@ class AdcsModule(SimModule):
         self.o_esig = tm.add("adcs.est_sigma", unit="deg", desc="Estimator's own 1-sigma attitude uncertainty (largest axis)", group=Ge, entity=E, truth_only=False)
         self.o_best = tm.add("adcs.bias_est", unit="deg/s", size=3, desc="Estimated gyro bias, body", group=Ge, entity=E, labels=L3, truth_only=False)
         self.o_berr = tm.add("adcs.bias_err", unit="deg/s", desc="Gyro bias estimation error |estimated - true|", group=Ge, entity=E)
+        self.o_mfrac = tm.add("adcs.mtq_torque_frac", unit="-", desc="Share of the torquer on-time that torques: the rest is the degauss after the firing", group=G, entity=E)
+        self.o_loopd = tm.add("adcs.loop_dipole", unit="A*m^2", size=3, desc="Dipole of the current loops (solar arrays, battery leads, radio TX) (truth; adds to the residual dipole)", group=G, entity=E, labels=L3)
+        self.o_loopb = tm.add("adcs.loop_field", unit="uT", size=3, desc="Field of the current loops at the magnetometer (truth; adds to its reading)", group=G, entity=E, labels=L3)
+        self.o_flips = tm.add("adcs.roll_flips", unit="-", desc="Roll flips completed in auto thrusting (wings brought back up), since mission start", group=G, entity=E, truth_only=False)
+        self.o_resets = tm.add("adcs.est_resets", unit="-", desc="Estimator flip corrections: restarts from the field + Sun (TRIAD) or re-opened attitude uncertainty, since mission start", group=Ge, entity=E, truth_only=False)
+        self.o_bf = tm.add("adcs.b_fused", unit="uT", size=3, desc="Field used by the controllers and the estimator: magnetometer fused with the gyro (offset removed), or the raw reading", group=G, entity=E, labels=L3, truth_only=False)
+        self.o_doff = tm.add("adcs.mag_offset_est", unit="uT", size=3, desc="Magnetometer offset (torquer remanence) as estimated by the field fusion", group=G, entity=E, labels=L3, truth_only=False)
         self.o_est = tm.add("adcs.est_status", unit="-", desc="Estimator status: sun-aided (field + Sun), mag+gyro, gyro-only (propagating, no field reading), init (no fix yet), truth_noise", group=Ge, entity=E, kind="enum", enum=EST_STATUS, truth_only=False)
 
     def configure(self):
@@ -124,6 +138,27 @@ class AdcsModule(SimModule):
         self.sig_bias = p("adcs.gyro_bias")
         # batch 2: temperature drift of the gyro / magnetometer bias, torquer remanence
         self.gyro_tc, self.mag_tc = p("adcs.gyro_bias_tc"), p("adcs.mag_bias_tc")
+        # batch 2b: gyro part preset (noise from density x sqrt(bandwidth)), ground calibration of
+        # the drift (firmware subtracts a bench-measured curve; the residual is what is left)
+        part = str(p("adcs.gyro_part"))
+        if part in GYRO_PRESETS:
+            nd, tc = GYRO_PRESETS[part]
+            self.sig_gyro = math.radians(nd) * math.sqrt(p("adcs.gyro_bw"))
+            self.gyro_tc = math.radians(tc)
+        self.gyro_tc_true = self.gyro_tc
+        self.gyro_cal = bool(p("adcs.gyro_tc_cal"))
+        self.gyro_cal_res = p("adcs.gyro_tc_residual") if self.gyro_cal else 1.0
+        # batch 2b: gyro + magnetometer field fusion, filter flip check
+        self.mag_fusion = str(p("adcs.mag_fusion")) == "fused"
+        self.fkf_turn, self.fkf_model = p("adcs.fkf_turn"), p("adcs.fkf_model_err")
+        self.flip_on = bool(p("adcs.est_flip_check"))
+        self.flip_ang, self.flip_time = p("adcs.est_flip_angle"), p("adcs.est_flip_time")
+        self.rem_sys = p("adcs.mtq_rem_sys")
+        # batch 2b: current loops: field at the magnetometer per amp, dipole per amp (= loop area)
+        self.loop_k = (p("adcs.loop_k_solar"), p("adcs.loop_k_batt"), p("adcs.loop_k_radio"))
+        self.loop_a = (p("adcs.loop_a_solar"), p("adcs.loop_a_batt"), p("adcs.loop_a_radio"))
+        self.loops_on = any(self.loop_k) or any(self.loop_a)
+        self.deg_steps, self.deg_step_t = int(p("adcs.degauss_steps")), p("adcs.degauss_step")
         self.sig_rem = p("adcs.mtq_remanence")
         d = p("adcs.mag_mtq_dist")
         self.k_rem = 2e-7 / (d * d * d) if d > 0 else 0.0      # on-axis dipole field, T per A m^2
@@ -139,6 +174,8 @@ class AdcsModule(SimModule):
         self.est_init = p("adcs.est_init_err")
         self.est_sig_m, self.est_sig_s = p("adcs.est_mag_sigma"), p("adcs.est_sun_sigma")
         self.est_walk, self.est_lit = p("adcs.est_bias_walk"), p("adcs.est_css_lit")
+        if p("adcs.est_bias_auto"):      # batch 2b: let the bias estimate follow the drift left after calibration
+            self.est_walk = max(self.est_walk, self.gyro_tc * self.gyro_cal_res * p("adcs.est_temp_rate") * math.sqrt(600.0))
         self.ideal = p("att.model") == "ideal"
         self.pt = Pointing.from_params(p)
         f = p("adcs.res_dipole_comp")
@@ -178,7 +215,7 @@ class AdcsModule(SimModule):
         self.lqr_plan = None             # re-planned with the new weights
         self.au = dict(thrust=bool(p("adcs.auto_thrust")), lead=p("adcs.auto_pass_lead"), half=p("adcs.auto_view_half"),
                        upside=bool(p("adcs.auto_upside_ok")), c_cruise=p("adcs.auto_cruise_cone"), c_pass=p("adcs.auto_pass_cone"),
-                       c_thrust=p("adcs.auto_thrust_cone"), thrust_roll=str(p("adcs.auto_thrust_roll")), soc=p("adcs.auto_thrust_soc"), keep=p("adcs.auto_sun_keepout"),
+                       c_thrust=p("adcs.auto_thrust_cone"), thrust_roll=str(p("adcs.auto_thrust_roll")), flip_auth=p("adcs.flip_authority"), soc=p("adcs.auto_thrust_soc"), keep=p("adcs.auto_sun_keepout"),
                        dwell=p("adcs.auto_sun_dwell"), pass_cam=p("adcs.auto_pass_camera"),
                        pre=p("adcs.auto_pre_align"), gain=p("adcs.auto_gain"), gain_pass=p("adcs.auto_pass_gain"))
         from ..physics.ground import enu_matrix
@@ -242,6 +279,19 @@ class AdcsModule(SimModule):
         self.i_tobc = _opt(tm, "thermal.t.obc")
         self.bias_now = self.bias
         tm.v[self.o_rem:self.o_rem + 3] = 0.0
+        self.fkf = None                  # batch 2b
+        rl = np.random.default_rng([self.ctx.seed, 0x6C70])   # loop directions: fixed by the wiring, own stream
+        self.loop_dir_k = [_unit(tuple(float(x) for x in rl.normal(size=3))) for _ in range(7)]   # 5 MPPTs, battery, radio
+        self.loop_dir_a = [_unit(tuple(float(x) for x in rl.normal(size=3))) for _ in range(7)]
+        self.i_vb, self.i_pnet, self.i_pcom = _opt(tm, "eps.v_batt"), _opt(tm, "eps.p_net"), _opt(tm, "comms.p_demand")
+        self.i_mppt = [o for o in (_opt(tm, f"eps.mppt_{k}.p_out") for k in ("zm", "ym", "yp", "xp", "xm")) if o is not None]
+        tm.v[self.o_loopd:self.o_loopd + 3] = 0.0
+        self.flip_t = 0.0
+        self.est_resets = 0
+        tm.v[self.o_resets] = 0.0
+        tm.v[self.o_flips] = 0.0
+        tm.v[self.o_mfrac] = 1.0
+        self.flip_active, self.flips_done = False, 0
         self.mekf = None                 # phase 11 D
         self.acc = 0.0                   # phase 13: control steps on whole control periods, as before
         self.est_status = ST_TRUTH
@@ -296,11 +346,15 @@ class AdcsModule(SimModule):
         In between, only the sensors are sampled and the estimator updated (estimator mode)."""
         self.acc += dt
         if self.acc + 1e-9 < self.ctrl_period:
-            if self.est_on and self.mode != M_OFF:
+            if (self.est_on or self.mag_fusion) and self.mode != M_OFF:
                 v = self.ctx.tm.v
                 mag, gyro, css, frac = self._sense(v.item)
-                self._run_estimator(dt, mag, gyro, css, frac, mag_ok=t + dt >= v[self.o_on] - 1e-9)
-                self._publish_estimate(v, tuple(v[self.i_q:self.i_q + 4]))
+                mag_ok = t + dt >= v[self.o_on] - 1e-9
+                if self.mag_fusion:
+                    mag = self._fuse(mag, gyro, dt, mag_ok)
+                if self.est_on:
+                    self._run_estimator(dt, mag, gyro, css, frac, mag_ok=mag_ok)
+                    self._publish_estimate(v, tuple(v[self.i_q:self.i_q + 4]))
             return
         acc, self.acc = self.acc, 0.0
         self._control_step(t + dt - acc, acc, dt)
@@ -317,12 +371,14 @@ class AdcsModule(SimModule):
         if self.i_tobc is not None and (self.gyro_tc or self.mag_tc):
             dT = g(self.i_tobc) - 298.15
             gu, mu = self.gyro_tc_unit, self.mag_tc_unit
-            kg, km = self.gyro_tc * dT, self.mag_tc * dT
+            kg, km = self.gyro_tc * self.gyro_cal_res * dT, self.mag_tc * dT
             bi = (bi[0] + gu[0] * kg, bi[1] + gu[1] * kg, bi[2] + gu[2] * kg)
             ex = [ex[k] + mu[k] * km for k in range(3)]
         if self.k_rem:
             r = self.m_rem
             ex = [ex[k] + self.k_rem * r[k] for k in range(3)]
+        if self.loops_on and self.i_vb is not None:   # batch 2b: current loops
+            ex = self._loops(g, ex)
         self.bias_now = bi
         mag = self._mag_errors((g(ib), g(ib + 1), g(ib + 2)), (ex[0], ex[1], ex[2]))
         wt = (g(iw), g(iw + 1), g(iw + 2))
@@ -342,6 +398,11 @@ class AdcsModule(SimModule):
         mode = self.mode
         # ---- sensors (truth sampled now, torquers off) ----
         mag, gyro, css, frac = self._sense(g)
+        mag_raw = mag
+        if self.mag_fusion and mode != M_OFF:   # batch 2b: field from the gyro + magnetometer fusion
+            mag = self._fuse(mag, gyro, dt_est, True)
+        elif mode == M_OFF:
+            self.fkf = None
         nd = len(css)
         ex = sum(css[k] * self.css_n[k][0] for k in range(nd))
         ey = sum(css[k] * self.css_n[k][1] for k in range(nd))
@@ -570,16 +631,29 @@ class AdcsModule(SimModule):
         # ---- publish ----
         o = self.o_m
         v[o], v[o + 1], v[o + 2] = m
+        t_on = self.on_frac * dt                 # batch 2b: the degauss steps take part of the on-time
+        v[self.o_mfrac] = max(0.0, t_on - self.deg_steps * self.deg_step_t) / t_on if (self.deg_steps > 0 and t_on > 0.0) else 1.0
         v[self.o_on] = t1 - self.ctx.clock.dt + self.on_frac * dt   # attitude steps from t1 - tick
         v[self.o_pdem] = 0.0 if self.mode == M_OFF else self.p_sens + self.p_mtq * duty * self.on_frac
-        if self.sig_rem > 0.0 and self.mode != M_OFF and self.on_frac > 0.0 and not self.ideal:
-            # batch 2: each coil that fired keeps a random remanence after its degauss until it fires again
+        if (self.sig_rem > 0.0 or self.rem_sys > 0.0) and self.mode != M_OFF and self.on_frac > 0.0 and not self.ideal:
+            # batch 2: each coil that fired keeps a remanence after its degauss until it fires again.
+            # batch 2b: a systematic part with the sign of the degauss's last step (alternating
+            # steps from the drive's polarity: last sign = drive sign x (-1)^steps) plus a random part
             n = self.rng_rem.normal(size=3)
             s_ = self.sig_rem * self.m_max
             r = self.m_rem
-            self.m_rem = tuple(s_ * float(n[k]) if m[k] != 0.0 else r[k] for k in range(3))
+            par = -1.0 if self.deg_steps % 2 else 1.0
+            self.m_rem = tuple(self.rem_sys * self.m_max * math.copysign(1.0, m[k]) * par + s_ * float(n[k]) if m[k] != 0.0 else r[k]
+                               for k in range(3))
             v[self.o_rem:self.o_rem + 3] = self.m_rem
+            if self.fkf is not None:
+                for k in range(3):
+                    if m[k] != 0.0:     # firmware knows which coil fired and the bench-measured remanence
+                        self.fkf.fire(k, self.k_rem * self.rem_sys * self.m_max * math.copysign(1.0, m[k]) * par,
+                                      max(self.k_rem * s_, 1e-9))
         o = self.o_mag
+        v[o], v[o + 1], v[o + 2] = mag_raw
+        o = self.o_bf
         v[o], v[o + 1], v[o + 2] = mag
         o = self.o_gyro
         v[o], v[o + 1], v[o + 2] = gyro_raw
@@ -668,8 +742,9 @@ class AdcsModule(SimModule):
                 b = f.b
                 return (gyro[0] - b[0], gyro[1] - b[1], gyro[2] - b[2])
         used_mag = m_b is not None and r_m is not None
+        inn = 0.0
         if used_mag:
-            f.update(m_b, r_m, self.est_sig_m)
+            inn = f.update(m_b, r_m, self.est_sig_m)
         used_sun = False
         if sunlit:
             sig = math.sqrt(math.sin(self.est_sig_s) ** 2 + self.sig_css ** 2)
@@ -686,6 +761,8 @@ class AdcsModule(SimModule):
                     if pred > self.est_lit:          # dark, but the estimate says lit: pull it to the edge
                         f.update_scalar(nn, r_s, max(c, 0.0), sig)
                         used_sun = True
+        if self.flip_on and self.est_fixed:          # batch 2b: flip check
+            self._flip_check(f, dt, sunlit, m_b, r_m, r_s, css, inn, used_mag)
         if self.est_triad and not self.est_fixed:
             self.est_status = ST_INIT                # waiting for the TRIAD start (needs a full sun vector)
         elif used_sun:
@@ -697,6 +774,115 @@ class AdcsModule(SimModule):
             self.est_status = ST_GYRO if self.est_fixed else ST_INIT
         b = f.b
         return (gyro[0] - b[0], gyro[1] - b[1], gyro[2] - b[2])
+
+    def _loops(self, g, ex):
+        """Batch 2b: currents in the solar arrays (one loop per MPPT), the battery leads and the
+        radio make small dipoles: a field at the magnetometer (loop_k, uT per A, fixed random
+        direction per source) and a torque (loop_a, dipole per A = loop area)."""
+        vb = max(g(self.i_vb), 2.5)
+        cur = [g(o) / vb for o in self.i_mppt]
+        cur.append(g(self.i_pnet) / vb if self.i_pnet is not None else 0.0)        # + charging
+        cur.append(g(self.i_pcom) / vb if self.i_pcom is not None else 0.0)
+        kind = [0] * len(self.i_mppt) + [1, 2]
+        bf, dp = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+        for j, i_ in enumerate(cur):
+            kk, aa = self.loop_k[kind[j]] * i_, self.loop_a[kind[j]] * i_
+            uk, ua = self.loop_dir_k[j], self.loop_dir_a[j]
+            for c in range(3):
+                bf[c] += kk * uk[c]
+                dp[c] += aa * ua[c]
+        v = self.ctx.tm.v
+        v[self.o_loopb:self.o_loopb + 3] = bf
+        v[self.o_loopd:self.o_loopd + 3] = dp
+        return [ex[c] + bf[c] for c in range(3)]
+
+    def _roll_flip(self, Xt, Zt, up, Z, mag, b2, A):
+        """Batch 2b: 180 deg roll about the thrust axis to bring the wings (+Y) back up, done only
+        while the torquers have authority about that axis: torque about body Z needs field
+        across Z, so authority = |B across Z| / |B| (1 when the field is perpendicular to the
+        thrust axis). Starts when the wings are more than 90 deg from up, +Z is inside the
+        thrust cone and authority >= flip_authority; rolls in steps (FLIP_STEP x cone) while +Z
+        stays inside half the cone; pauses (roll left where it is) while authority is below 80 %
+        of that or +Z drifts out; ends inside half the cone. Returns the X target."""
+        yu = tuple(up[k] - dot(up, Zt) * Zt[k] for k in range(3))
+        if dot(yu, yu) <= 1e-6:
+            return Xt
+        xd = cross(_unit(yu), Zt)                    # X that puts +Y up
+        phi = math.atan2(dot(cross(Xt, xd), Zt), dot(Xt, xd))
+        auth = math.sqrt(max(0.0, 1.0 - mag[2] * mag[2] / b2))
+        act = getattr(self, "flip_active", False)
+        if not act and abs(phi) > math.pi / 2 and auth >= A["flip_auth"] and angle(Z, Zt) < A["c_thrust"]:
+            act = True
+            self.flips_done = getattr(self, "flips_done", 0)
+            self.ctx.events.log("adcs", f"Roll flip: wings {math.degrees(abs(phi)):.0f} deg from up, authority {auth:.2f}: rolling over",
+                                source=self.name)
+        if act and abs(phi) < 0.5 * A["c_thrust"]:
+            act = False
+            self.flips_done = getattr(self, "flips_done", 0) + 1
+            self.ctx.tm.v[self.o_flips] = self.flips_done
+        self.flip_active = act
+        # roll in steps of at most FLIP_STEP x cone toward wings-up, and only while +Z stays inside
+        # half the cone and the authority holds: the thrust axis keeps priority
+        if act and auth >= 0.8 * A["flip_auth"] and angle(Z, Zt) < 0.5 * A["c_thrust"]:
+            st = min(abs(phi), FLIP_STEP * A["c_thrust"])
+            return _rot_vec(Zt, math.copysign(st, phi), Xt)
+        return Xt
+
+    def _fuse(self, mag, gyro, dt, mag_ok):
+        """Batch 2b: gyro + magnetometer field fusion (physics/estimator.FieldKf). Returns the
+        Earth field in the body with the torquer remanence offset taken out."""
+        g = self.ctx.tm.v.item
+        ok = mag_ok and dot(mag, mag) > 1e-18
+        f = self.fkf
+        if f is None:
+            if not ok:
+                return mag
+            f = self.fkf = FieldKf(mag, 5e-6, max(self.k_rem * self.sig_rem * self.m_max, 1e-7))
+        else:
+            b = self.mekf.b if (self.est_on and self.mekf is not None) else (0.0, 0.0, 0.0)
+            f.predict((gyro[0] - b[0], gyro[1] - b[1], gyro[2] - b[2]), dt, self.fkf_turn)
+        if ok:
+            f.update_mag(mag, max(self.sig_mag, 1e-8))
+            i = self.i_beci
+            bm = math.sqrt(g(i) ** 2 + g(i + 1) ** 2 + g(i + 2) ** 2)
+            if bm > 0.0:
+                f.update_norm(bm, self.fkf_model)
+        v = self.ctx.tm.v
+        o = self.o_doff
+        d = f.d
+        v[o], v[o + 1], v[o + 2] = d
+        return f.b
+
+    def _flip_check(self, f, dt, sunlit, m_b, r_m, r_s, css, inn, used_mag):
+        """Batch 2b: the filter has flipped when its attitude stays far from what the sensors
+        say for est_flip_time. Sunlit: compare with the field + Sun (TRIAD) attitude and restart
+        from it. Eclipse: a large field innovation re-opens the attitude uncertainty so the
+        magnetometer can pull the estimate back (the Sun finishes the job at the next sunrise)."""
+        err, q_tri, s_b = 0.0, None, None
+        if sunlit and m_b is not None and r_m is not None:
+            s_b = css_sun_vector(css, self.css_n, self.est_lit)
+            if s_b is not None:
+                q_tri = dcm_to_q(triad(m_b, s_b, r_m, r_s))
+                err = attitude_error(f.q, q_tri)
+        if q_tri is None and used_mag:
+            err = inn
+        self.flip_t = self.flip_t + dt if err > self.flip_ang else 0.0
+        if self.flip_t < self.flip_time:
+            return
+        self.flip_t = 0.0
+        self.est_resets += 1
+        if q_tri is not None:
+            f.reset_triad(m_b, s_b, r_m, r_s, self.est_sig_s)
+            how = "restarted from field + Sun"
+        else:
+            P = f.P
+            for k in range(3):
+                P[k, k] = max(P[k, k], self.flip_ang ** 2)
+            how = "attitude uncertainty re-opened (eclipse)"
+        self.ctx.tm.v[self.o_resets] = self.est_resets
+        if self.est_resets <= 20 or self.est_resets % 50 == 0:
+            self.ctx.events.log("adcs", f"Estimator flip detected ({math.degrees(err):.0f} deg off the sensors): {how}",
+                                source=self.name, level="warn", data={"resets": self.est_resets})
 
     def _publish_estimate(self, v, q_true):
         """Phase 11 D: estimate channels (truth_noise: the noisy attitude used this step, if any)."""
@@ -1061,6 +1247,8 @@ class AdcsModule(SimModule):
                     phi = math.atan2(dot(cross(Xt, xd), Zt), dot(Xt, xd))
                     st = min(abs(phi), ROLL_STEP * A["c_thrust"])
                     Xt = _rot_vec(Zt, math.copysign(st, phi), Xt)
+            elif A["thrust_roll"] == "flip" and b2 > 1e-18:
+                Xt = self._roll_flip(Xt, Zt, up, Z, mag, b2, A)
             free, wff, cone = Zt, w_orb, A["c_thrust"]
         # ---- Sun: do not dwell with it in the camera axis
         if sunlit and angle(Z, sun) < A["keep"]:

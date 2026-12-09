@@ -6,7 +6,7 @@ import type { Channel, Entity, OpsState, Param, ParamValue, SchemaMsg, ServerMsg
 
 const HISTORY = 20000; // state frames kept for the strip chart (float32 per channel)
 
-export type Page = "live" | "params" | "research" | "adcs" | "report" | "passes" | "calibration";
+export type Page = "live" | "params" | "research" | "adcs" | "report" | "passes" | "calibration" | "ledger";
 
 /** User settings (Settings menu), persisted in localStorage. */
 export interface Settings {

@@ -19,7 +19,9 @@ from spacecoffee_sim.physics.magfield import Igrf, dipole_ecef  # noqa: E402
 
 RESULTS: dict[str, str] = {}
 QUIET = {"att.res_dipole": [0.0, 0.0, 0.0], "att.aero": False, "att.gravity_gradient": False,
-         "adcs.mode": "off"}
+         "adcs.mode": "off",
+         # batch 2b: the current loops are a residual dipole too
+         "adcs.loop_a_solar": 0.0, "adcs.loop_a_batt": 0.0, "adcs.loop_a_radio": 0.0}
 
 
 def test_torque_free_conserves_h_and_energy():

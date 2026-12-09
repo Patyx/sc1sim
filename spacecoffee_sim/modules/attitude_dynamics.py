@@ -69,8 +69,10 @@ class AttitudeDynamics(SimModule):
         self.i_r, self.i_v, self.i_ts = g("orbit.r_eci"), g("orbit.v_eci"), g("orbit.t_state")
         self.i_sun, self.i_rho, self.i_b = g("env.sun_eci"), g("env.density"), g("env.b_eci")
         self.i_m, self.i_mode = g("adcs.mtq_dipole"), g("adcs.mode")
+        self.i_mfrac = g("adcs.mtq_torque_frac")   # batch 2b: degauss time
         self.i_on = g("adcs.mtq_on_until")
         self.i_rem = g("adcs.mtq_rem")      # batch 2: torquer remanence (adds to the residual dipole)
+        self.i_loop = g("adcs.loop_dipole")  # batch 2b: current loops (add to the residual dipole)
         self.I = None
         self.q = (1.0, 0.0, 0.0, 0.0)
         self.w = (0.0, 0.0, 0.0)
@@ -138,7 +140,8 @@ class AttitudeDynamics(SimModule):
         # magnetorquers (commanded dipole while inside the on-window)
         if (not self.ideal or mode == M_MANUAL) and t + 0.5 * dt < g(self.i_on):
             im = self.i_m
-            mx, my, mz = g(im), g(im + 1), g(im + 2)
+            kf = g(self.i_mfrac)
+            mx, my, mz = g(im) * kf, g(im + 1) * kf, g(im + 2) * kf
             tmx, tmy, tmz = my * bz - mz * by, mz * bx - mx * bz, mx * by - my * bx
         else:
             tmx = tmy = tmz = 0.0
@@ -146,6 +149,8 @@ class AttitudeDynamics(SimModule):
         rx_, ry_, rz_ = self.m_res
         ir = self.i_rem
         rx_, ry_, rz_ = rx_ + g(ir), ry_ + g(ir + 1), rz_ + g(ir + 2)
+        il = self.i_loop
+        rx_, ry_, rz_ = rx_ + g(il), ry_ + g(il + 1), rz_ + g(il + 2)
         cx, cy, cz = self.tau_c
         tdx = ry_ * bz - rz_ * by + cx
         tdy = rz_ * bx - rx_ * bz + cy

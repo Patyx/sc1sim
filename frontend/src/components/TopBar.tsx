@@ -6,7 +6,7 @@ import { useAlarmSummary } from "../lib/alarms";
 import * as THREE from "three";
 import { pose } from "../lib/pose";
 
-const PAGES: [Page, string][] = [["live", "LIVE"], ["params", "PARAMS"], ["research", "RESEARCH"], ["adcs", "ADCS"], ["report", "POWER"], ["passes", "PASSES"], ["calibration", "CALIB"]];
+const PAGES: [Page, string][] = [["live", "LIVE"], ["params", "PARAMS"], ["research", "RESEARCH"], ["adcs", "ADCS"], ["report", "POWER"], ["passes", "PASSES"], ["calibration", "CALIB"], ["ledger", "LEDGER"]];
 
 /** phase 17: start menu, settings and fullscreen buttons. phase 25: always in the top bar: the start menu
  *  button on the left (only="menu"), settings and fullscreen at the right next to QUIT (only="tools");

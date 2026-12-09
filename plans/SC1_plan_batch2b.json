@@ -1,0 +1,274 @@
+{
+ "name": "SC1 batch 2b",
+ "note": "Follow-up to batch 2 with the model after it: thruster power tied to the pulse rate (3 uN*s, 2 Hz, 0.3 J per pulse), gyro + magnetometer field fusion, estimator flip check, gyro presets and ground calibration of the drift, polarity-dependent remanence and degauss time, current loops, temperature-dependent battery and MPPT, battery 3.6 V with cycle fade. Every run stores a 30 s trace of pointing and knowledge error. SI units: LTAN in s, angles in rad, shares as fractions.",
+ "workers": 8,
+ "defaults": {
+  "att_model": "dynamic",
+  "duration_days": 1
+ },
+ "sweeps": [
+  {
+   "name": "VAT auto thrusting",
+   "kind": "grid",
+   "duration_days": 2,
+   "note": "Rerun with the fixed thruster power: impulse per day, firing time, energy and charge against cone, charge gate and plane.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "adcs.mode": "auto",
+    "adcs.auto_thrust": true,
+    "vat.manual": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.auto_thrust_cone",
+     "label": "thrust cone [rad]",
+     "values": [
+      0.17453292519943295,
+      0.2617993877991494,
+      0.4537856055185257
+     ]
+    },
+    {
+     "id": "adcs.auto_thrust_soc",
+     "label": "thrust above charge",
+     "values": [
+      0.4,
+      0.6,
+      0.8
+     ]
+    },
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      37800.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VAT roll flip",
+   "kind": "grid",
+   "duration_days": 2,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "Roll about the thrust axis: 180 deg flip where the torquers have authority vs free. See thrust_wings_up_frac, roll_flips, vat_impulse_day.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "adcs.mode": "auto",
+    "adcs.auto_thrust": true,
+    "vat.manual": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.auto_thrust_roll",
+     "label": "thrust roll",
+     "values": [
+      "flip",
+      "free"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Estimator vs controller",
+   "kind": "grid",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "The same cases with the filter's estimate and with a near-perfect one (truth + 1 deg noise): how much of the pointing error is knowledge and how much control.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false
+   },
+   "params": [
+    {
+     "id": "adcs.mode",
+     "label": "ADCS mode",
+     "values": [
+      "auto",
+      "level_hold"
+     ]
+    },
+    {
+     "id": "adcs.estimator",
+     "label": "attitude knowledge",
+     "values": [
+      "estimator",
+      "truth_noise"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Gyro preset and calibration",
+   "kind": "grid",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "Standard (ISM330IS) vs industrial (ISM330DHCX) gyro, with and without the ground calibration of the drift (20 % left).",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false,
+    "adcs.mode": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.gyro_part",
+     "label": "gyro",
+     "values": [
+      "ISM330IS",
+      "ISM330DHCX"
+     ]
+    },
+    {
+     "id": "adcs.gyro_tc_cal",
+     "label": "drift calibration",
+     "values": [
+      true,
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Fusion and flip check",
+   "kind": "grid",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "Gyro + magnetometer field fusion on/off and the estimator flip check on/off (off/off = batch 2 behaviour).",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false,
+    "adcs.mode": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.mag_fusion",
+     "label": "field",
+     "values": [
+      "fused",
+      "raw"
+     ]
+    },
+    {
+     "id": "adcs.est_flip_check",
+     "label": "flip check",
+     "values": [
+      true,
+      false
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Remanence with fusion",
+   "kind": "grid",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "From release: detumbling with the field fusion against the remanence cases that stalled it in batch 2 (random part; systematic part 0).",
+   "overrides": {
+    "adcs.mtq_rem_sys": 0.0
+   },
+   "params": [
+    {
+     "id": "adcs.mtq_remanence",
+     "label": "remanence after degauss",
+     "values": [
+      0.001,
+      0.005,
+      0.02
+     ]
+    },
+    {
+     "id": "adcs.mag_mtq_dist",
+     "label": "mag to torquer distance [m]",
+     "values": [
+      0.015,
+      0.025
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Current loops",
+   "kind": "oat",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "Field of the current loops at the magnetometer, well routed (0.3 uT/A) to a loop around a panel edge (20 uT/A), all sources together.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false,
+    "adcs.mode": "auto"
+   },
+   "params": [
+    {
+     "ids": [
+      "adcs.loop_k_solar",
+      "adcs.loop_k_batt",
+      "adcs.loop_k_radio"
+     ],
+     "label": "loop field per amp [T/A]",
+     "values": [
+      3e-07,
+      2e-05
+     ]
+    }
+   ]
+  },
+  {
+   "name": "New baseline",
+   "kind": "grid",
+   "duration_days": 3,
+   "note": "From release with every batch 2b change: power, battery temperature model and fade, temperatures. Reference for the next batch.",
+   "params": [
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      37800.0
+     ]
+    }
+   ]
+  }
+ ]
+}

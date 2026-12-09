@@ -76,6 +76,10 @@ class EpsModule(SimModule):
         self.o_vb = add("eps.v_batt", unit="V", desc="Battery voltage (open-circuit curve, display only)", group=G, entity="battery", truth_only=False)
         self.o_eb = add("eps.e_batt", unit="Wh", desc="Battery stored energy", group=G, entity="battery")
         self.o_cut = add("eps.load_cutoff", unit="-", desc="Low-charge cutoff active (loads disconnected)", group=G, entity="battery", kind="bool", truth_only=False)
+        self.o_efc = add("eps.batt_cycles", unit="-", desc="Battery equivalent full cycles (charge + discharge energy / twice the rated energy), including batt cycles_init", group=G, entity="battery", truth_only=False)
+        self.o_ecap = add("eps.batt_capacity", unit="Wh", desc="Battery capacity after cycle fade", group=G, entity="battery", truth_only=False)
+        self.o_rint = add("eps.batt_r", unit="mOhm", desc="Battery internal resistance at its temperature", group=G, entity="battery")
+        self.o_lock = add("eps.batt_cold_lock", unit="%", desc="Share of the charge not usable because the battery is cold (the cutoff is reached earlier)", group=G, entity="battery")
         self.o_inh = add("eps.charge_inhibit", unit="-", desc="Charging inhibited (battery too cold)", group=G, entity="battery", kind="bool", truth_only=False)
         self.o_mppt = [add(f"eps.mppt_{k}.p_out", unit="mW", desc="MPPT output power", group=G, entity=f"mppt.{k}", truth_only=False) for k in PANELS]
         self.o_mppt_in = [add(f"eps.mppt_{k}.p_in", unit="mW", desc="MPPT input power (sum of its cells)", group=G, entity=f"mppt.{k}") for k in PANELS]
@@ -182,7 +186,12 @@ class EpsModule(SimModule):
         self.M_load[[NODE[n] for _, _, n in LOADS], np.arange(N_LOADS)] = 1.0
         self.loss_node = NODE[p("eps.loss_node")]
         # battery
-        self.e_cap = p("battery.capacity") * p("battery.v_nom")      # C * V = J
+        self.e_cap0 = p("battery.capacity") * p("battery.v_nom")     # C * V = J, rated
+        self.fade = p("battery.fade_per_100") / 100.0                 # capacity lost per equivalent full cycle
+        self.efc = p("battery.cycles_init")
+        self.e_cap = self.e_cap0 * max(0.3, 1.0 - self.fade * self.efc)
+        self.cap_tc, self.r0, self.r_tc = p("battery.cap_tcoef"), p("battery.r_int"), p("battery.r_tcoef")
+        self.mppt_tc = p("eps.mppt_tcoef")
         self.eta_c, self.eta_d = p("battery.charge_eff"), p("battery.discharge_eff")
         self.p_chg_max = p("battery.p_charge_max")
         self.soc_max = p("battery.soc_max")
@@ -235,7 +244,8 @@ class EpsModule(SimModule):
             on = (in_av >= self.mppt_min).astype(float)
             p_av = p_av * (on @ self.M_mppt)
             in_av = in_av * on
-        bus_av = float(self.mppt_eff @ in_av)
+        eff_k = self.mppt_eff * (1.0 + self.mppt_tc * (T[self.loss_node] - 298.15)) if self.mppt_tc else self.mppt_eff
+        bus_av = float(eff_k @ in_av)
 
         # ---- loads
         P, m = self.P_load, self.m_load
@@ -288,16 +298,29 @@ class EpsModule(SimModule):
             p_dis = -surplus
             dE = -p_dis / self.eta_d * dt
             p_bl = p_dis * (1.0 / self.eta_d - 1.0)
+        # batch 2b: internal resistance, higher when cold (I = P / OCV); its loss heats the battery
+        dTb = 298.15 - T_b
+        r_b = self.r0 * math.exp(self.r_tc * dTb) if dTb > 0.0 else self.r0
+        p_b = p_chg if surplus >= 0.0 else p_dis
+        vo = self._ocv(E / Ecap)
+        p_r = (p_b / vo) ** 2 * r_b if vo > 0.0 else 0.0
+        dE -= p_r * dt
+        p_bl += p_r
+        self.r_b = r_b
+        # batch 2b: capacity fade with equivalent full cycles
+        self.efc += abs(dE) / (2.0 * self.e_cap0)
+        self.e_cap = Ecap = self.e_cap0 * max(0.3, 1.0 - self.fade * self.efc)
         p_sd = self.k_sd * E
         E = E + dE - p_sd * dt
         if E < 0.0:
             E = 0.0          # only reachable with soc_cutoff = 0 (listed as not handled)
+        E = min(E, Ecap)
         self.E = E
         p_bl += p_sd
 
         p_ext = p_av * c
         in_k = in_av * c
-        out_k = in_k * self.mppt_eff
+        out_k = in_k * eff_k
         p_mppt_loss = float((in_k - out_k).sum())
         p_conv = p_mppt_loss + (p_out - p_del)
 
@@ -314,7 +337,8 @@ class EpsModule(SimModule):
         # ---- events: cutoff / reconnect / charge inhibit
         soc = E / Ecap
         ev = self.ctx.events
-        if not self.cutoff and soc <= self.soc_cut:
+        self.lock = min(0.9, max(0.0, self.cap_tc * (298.15 - T_b)))   # batch 2b: cold battery: cutoff reached earlier
+        if not self.cutoff and soc <= self.soc_cut + self.lock:
             self.cutoff = True
             ev.log("eps", f"Low-charge cutoff at SOC {soc*100:.1f} %: all loads disconnected",
                    source=self.name, level="warn")
@@ -388,8 +412,17 @@ class EpsModule(SimModule):
             self.mppt_warned = False
         return p_av
 
+    def _ocv(self, soc):
+        x = min(max(soc, 0.0), 1.0) * (len(self.ocv) - 1)
+        i = min(int(x), len(self.ocv) - 2)
+        return self.ocv[i] + (x - i) * (self.ocv[i + 1] - self.ocv[i])
+
     def _publish_batt(self):
         v = self.ctx.tm.v
+        v[self.o_efc] = self.efc
+        v[self.o_ecap] = self.e_cap
+        v[self.o_rint] = getattr(self, "r_b", self.r0)
+        v[self.o_lock] = getattr(self, "lock", 0.0)
         soc = self.E / self.e_cap
         v[self.o_soc] = soc
         v[self.o_eb] = self.E

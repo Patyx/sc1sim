@@ -65,7 +65,8 @@ def test_torquer_faults():
 def test_sensor_faults():
     sim = Simulation()
     # batch 2: no torquer remanence / magnetometer drift here, so the jump is checked against white noise
-    sim.start_mission(dict(DEPLOYED, **{"adcs.mtq_remanence": 0.0, "adcs.mag_bias_tc": 0.0}))
+    sim.start_mission(dict(DEPLOYED, **{"adcs.mtq_remanence": 0.0, "adcs.mtq_rem_sys": 0.0, "adcs.mag_bias_tc": 0.0,
+                                        "adcs.loop_k_solar": 0.0, "adcs.loop_k_batt": 0.0, "adcs.loop_k_radio": 0.0}))
     sim.set_param("adcs.mode", "detumble")
     tm = sim.tm
     sim.run_for(3)
@@ -110,7 +111,8 @@ def test_deploy_fault():
 
 
 def test_power_faults():
-    over = {"battery.soc_init": 0.5}
+    # batch 2b: no current-loop torque, so the faulted and the healthy satellite keep the same attitude
+    over = {"battery.soc_init": 0.5, "adcs.loop_a_solar": 0.0, "adcs.loop_a_batt": 0.0, "adcs.loop_a_radio": 0.0}
     a = Simulation()
     a.start_mission(dict(DEPLOYED, **over))
     a.run_for(600)

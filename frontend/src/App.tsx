@@ -11,6 +11,7 @@ const AdcsBench = lazy(() => import("./components/AdcsBench"));
 const PowerReport = lazy(() => import("./components/PowerReport"));
 const PassReport = lazy(() => import("./components/PassReport"));
 const Calibration = lazy(() => import("./components/Calibration"));
+const Ledger = lazy(() => import("./components/Ledger"));   // batch 2b: assumption ledger
 import StartMenu from "./components/StartMenu";
 import Cinematic from "./components/Cinematic";
 import TimeWatch from "./components/TimeWatch";
@@ -55,6 +56,7 @@ export default function App() {
           {page === "report" && <div className="page"><PowerReport /></div>}
           {page === "passes" && <div className="page"><PassReport /></div>}
           {page === "calibration" && <div className="page"><Calibration /></div>}
+          {page === "ledger" && <div className="page"><Ledger /></div>}
         </Suspense>
       )}
       {/* phase 16: one hide / show tab for the left bar, on its edge at mid height */}

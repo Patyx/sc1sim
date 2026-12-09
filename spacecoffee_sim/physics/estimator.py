@@ -167,3 +167,75 @@ def _norm_q(q):
 def unit(v):
     return _unit(v)
 
+
+
+
+class FieldKf:
+    """Batch 2b: gyro + magnetometer fusion for the field vector (body frame).
+
+    The magnetometer reads the Earth field plus an offset that the torquers leave behind
+    after each firing (remanence after the degauss, per coil along its own axis). The gyro
+    says how the Earth field turns in the body, so a change of the reading that the rotation
+    does not explain is a change of the offset.
+
+    State x = [B (3), d (3)] in T: Earth field in the body and the magnetometer offset.
+    * Predict over dt with the measured rate w: B <- B - (w x B) dt (the field's own turning
+      in inertial space is process noise, sig_b per sqrt(s)); d constant.
+    * After a coil fires, its offset is new: d_k <- the known systematic part, its variance
+      reset to the expected spread (fire()).
+    * Magnetometer: z = B + d (sig_m). Field strength: |B| = the field model's strength at the
+      orbit position (needs no attitude; sig_mod), which separates the offset from the field.
+    """
+
+    def __init__(self, b0, sig_b0: float, sig_d0: float) -> None:
+        self.x = np.zeros(6)
+        self.x[:3] = b0
+        self.P = np.diag([sig_b0 ** 2] * 3 + [sig_d0 ** 2] * 3)
+
+    def predict(self, w, dt: float, sig_b: float) -> None:
+        B = self.x[:3]
+        wv = np.asarray(w, dtype=float)
+        self.x[:3] = B - np.cross(wv, B) * dt
+        F = np.eye(6)
+        F[:3, :3] -= _skew(wv) * dt
+        self.P = F @ self.P @ F.T
+        self.P[0, 0] += sig_b ** 2 * dt
+        self.P[1, 1] += sig_b ** 2 * dt
+        self.P[2, 2] += sig_b ** 2 * dt
+
+    def fire(self, k: int, mean: float, sig: float) -> None:
+        """Coil k fired: its offset is redrawn (known mean, spread sig)."""
+        j = 3 + k
+        self.x[j] = mean
+        self.P[j, :] = 0.0
+        self.P[:, j] = 0.0
+        self.P[j, j] = sig ** 2
+
+    def _upd(self, y, H, R):
+        S = H @ self.P @ H.T + R
+        K = self.P @ H.T @ np.linalg.inv(S)
+        self.x = self.x + K @ y
+        IKH = np.eye(6) - K @ H
+        self.P = IKH @ self.P @ IKH.T + K @ R @ K.T
+
+    def update_mag(self, z, sig_m: float) -> None:
+        H = np.hstack([np.eye(3), np.eye(3)])
+        y = np.asarray(z, dtype=float) - H @ self.x
+        self._upd(y, H, sig_m ** 2 * np.eye(3))
+
+    def update_norm(self, b_model: float, sig_mod: float) -> None:
+        B = self.x[:3]
+        n = float(np.linalg.norm(B))
+        if n <= 0.0:
+            return
+        H = np.zeros((1, 6))
+        H[0, :3] = B / n
+        self._upd(np.array([b_model - n]), H, np.array([[sig_mod ** 2]]))
+
+    @property
+    def b(self):
+        return (float(self.x[0]), float(self.x[1]), float(self.x[2]))
+
+    @property
+    def d(self):
+        return (float(self.x[3]), float(self.x[4]), float(self.x[5]))

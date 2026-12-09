@@ -432,6 +432,8 @@ class PlanManager:
                         row["state"] = "done"
                         row["wall_s"] = doc.get("wall_s")
                         row["passes"] = len(doc.get("passes", []))
+                        if doc.get("trace"):              # batch 2b: 30 s error trace of every run
+                            row["trace"] = doc["trace"]
                     except Exception:
                         row["state"] = "error"
                 elif (d / "error.txt").exists():
@@ -449,6 +451,7 @@ class PlanManager:
                "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(job["t0"])),
                "finished_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "wall_s": time.time() - job["t0"],
                "workers": job["workers"], "cpu": _cpu(), "metrics": metrics, "sweeps": sweeps_doc, "runs": all_rows,
+               "trace_info": _trace_info(out, ex),
                "plan": ex["plan"]}
         (out / "results.json").write_text(json.dumps(doc, default=_nan_none, allow_nan=False), encoding="utf-8")
         keys = list(metrics)
@@ -531,6 +534,22 @@ class PlanManager:
         if not f.exists():
             raise HTTPException(404, f"no {name} for {pid}")
         return f
+
+
+def _trace_info(out: Path, ex: dict) -> dict:
+    """Mode and task names for the traces (from the first run that has them)."""
+    for s in ex["sweeps"]:
+        for r in s["runs"]:
+            f = out / s["dir"] / f"{r['k']:03d}" / "run.json"
+            if f.exists():
+                try:
+                    d = json.loads(f.read_text(encoding="utf-8"))
+                    return {"step_s": 30, "modes": d.get("trace_modes", []), "tasks": d.get("trace_tasks", []),
+                            "fields": {"t_min": "minutes since start (centre of the 30 s step)", "point_deg": "pointing error, mean over pointing time in the step",
+                                       "est_deg": "knowledge error, mean", "sun": "sun fraction (0 = eclipse)", "task": "auto task index", "mode": "ADCS mode index"}}
+                except Exception:
+                    pass
+    return {}
 
 
 def _fmt(v) -> str:

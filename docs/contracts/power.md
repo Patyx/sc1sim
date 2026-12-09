@@ -182,3 +182,14 @@ reconnect and charging allowed log at level info.
 * The orbit-average window is fixed at mission start. Within the first orbit it
   is the mean so far.
 * The thermostat and the heater draw have the thermal step's resolution (5 s).
+
+## Batch 2b: temperature and ageing
+
+* Battery: 3.6 V nominal. Internal resistance R = `r_int` x exp(`r_tcoef` x (25 degC - T)) below
+  25 degC; loss (P / OCV)^2 R taken from the stored energy and heating the battery node.
+  Cold lock: the low-charge cutoff is reached `cap_tcoef` x (25 degC - T) earlier
+  (`eps.batt_cold_lock`). Capacity fade: rated energy x (1 - `fade_per_100`/100 x equivalent
+  full cycles), cycles counted as |dE| / (2 x rated energy) from `cycles_init`
+  (`eps.batt_cycles`, `eps.batt_capacity`, `eps.batt_r`).
+* MPPT efficiency x (1 + `eps.mppt_tcoef` x (T - 25 degC)) at the `eps.loss_node` temperature.
+* Cells: unchanged, `eps.cell_eff_tcoef` (already in the model).

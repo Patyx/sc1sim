@@ -303,3 +303,34 @@ cam_*, target_*, fl_*, pd_*, detumble_x_*) and `adcs.lock_field_angle`.
   diodes; None if ambiguous). Until the TRIAD fix the status is `init`.
 * Status enum: truth_noise, init, sun-aided, mag+gyro, gyro-only (`mag-only` renamed,
   `est_mag_eclipse` removed).
+
+## Batch 2b additions
+
+* **Field fusion** (`adcs.mag_fusion` = fused | raw). `physics/estimator.FieldKf`: state [Earth
+  field in the body, magnetometer offset]. Propagated on the gyro (B <- B - (w x B) dt, the
+  field's inertial turning as noise `adcs.fkf_turn`), updated with each torquer-off reading and
+  with the field-model strength at the orbit position (`adcs.fkf_model_err`), which separates
+  the offset from the field. When a coil fires its offset is reset to the known systematic part
+  with the expected random spread. Controllers and the MEKF use the fused field
+  (`adcs.b_fused`); `adcs.mag` stays the raw reading; `adcs.mag_offset_est` is the estimate.
+  raw = batch 2 behaviour.
+* **Flip check** (`adcs.est_flip_check`, `est_flip_angle`, `est_flip_time`): sunlit, the MEKF
+  attitude is compared with TRIAD from field + Sun and restarted from it after staying off for
+  `est_flip_time`; in eclipse a large field innovation re-opens the attitude covariance.
+  Counter `adcs.est_resets`.
+* **Gyro preset** (`adcs.gyro_part` = ISM330IS | ISM330DHCX | custom; noise = density x
+  sqrt(`gyro_bw`)), **drift calibration** (`gyro_tc_cal`, `gyro_tc_residual`: the drift left
+  after firmware subtracts a bench curve) and **bias tracking** (`est_bias_auto`,
+  `est_temp_rate`: the filter's bias random walk raised to match the residual drift).
+* **Remanence**: systematic part `mtq_rem_sys` with the sign of the degauss's last step (drive
+  sign x (-1)^`degauss_steps`) plus the random part `mtq_remanence`. **Degauss time**
+  (`degauss_steps` x `degauss_step`) is taken from the torquer on-time: the delivered dipole is
+  scaled by (on-time - degauss time) / on-time.
+* **Current loops** (`loop_k_*` uT per A at the magnetometer, `loop_a_*` loop area): solar
+  array current per MPPT (p_out / v_batt), battery current, radio supply current. Fixed random
+  directions per source (seeded). `adcs.loop_field`, `adcs.loop_dipole` (added to the residual
+  dipole in attitude_dynamics).
+* **Roll flip** (`adcs.auto_thrust_roll` = flip): in the thrust task, when the wings are more
+  than 90 deg from up, +Z is inside the thrust cone and the field across body Z is at least
+  `flip_authority` of the field, the X target is set to the wings-up roll; paused while the
+  authority is below 80 % of that; done inside half the cone. Counter `adcs.roll_flips`.
