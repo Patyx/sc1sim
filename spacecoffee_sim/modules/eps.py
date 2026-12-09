@@ -126,6 +126,12 @@ class EpsModule(SimModule):
         self.cell_area = sp["cell_area"]
         self.alpha, self.eps_ir = sp["alpha"], sp["eps"]
         self.enabled = sp["enabled"]
+        if not p("sc.deployed"):   # batch 2: the wrapped antenna shades part of the cells while stowed
+            en = np.array(self.enabled, dtype=float)
+            for k in ("wing_xp_outer", "wing_xm_outer"):
+                en[SURFACES.index(k)] *= 1.0 - p("eps.stowed_wing_cover")
+            en[SURFACES.index("zm")] *= 1.0 - p("eps.stowed_zm_cover")
+            self.enabled = en
         self.surf_node = sp["node"]
         # surface -> MPPT matrix (5 x 10), surface -> node (14 x 10)
         self.M_mppt = np.zeros((len(PANELS), N_SURF))
@@ -162,6 +168,11 @@ class EpsModule(SimModule):
         self.obc_heater = (p("obc.heater_power"), f(p("obc.heater_stages")))     # phase 13
         self.burn = [(p(f"{e}.burn_power") if p(f"{e}.burn_on") else 0.0, f(p(f"{e}.burn_stages")))
                      for e in ("wing.xp", "wing.xm", "antenna")]
+        # batch 2: passive draw per subsystem (battery side, every mode) added to its load
+        q = np.zeros(N_LOADS)
+        q[L_HK], q[L_ADCS], q[L_OBC] = p("eps.q_eps"), p("eps.q_adcs"), p("eps.q_obc")
+        q[L_COMMS], q[L_CAM], q[L_VAT] = p("eps.q_radio"), p("eps.q_camera"), p("eps.q_vat")
+        self.q_load = q
         self.M_load = np.zeros((N_NODES, N_LOADS))
         self.M_load[[NODE[n] for _, _, n in LOADS], np.arange(N_LOADS)] = 1.0
         self.loss_node = NODE[p("eps.loss_node")]
@@ -248,6 +259,7 @@ class EpsModule(SimModule):
             P[L_BANT], m[L_BANT] = self.burn[2]
             P[L_OBCH], m[L_OBCH] = (self.obc_heater if g(self.i_oheat) > 0.5 else (0.0, 1.0))
             p_rf = min(max(0.0, g(self.i_rf)), P[L_COMMS])
+            P += self.q_load / m      # batch 2: passive draw, battery side
         draw = P * m
         p_out = float(draw.sum())
         p_del = float(P.sum())

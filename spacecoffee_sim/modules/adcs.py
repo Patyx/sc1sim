@@ -33,6 +33,8 @@ from ..physics.estimator import (ST_GYRO, ST_INIT, ST_MAG, ST_SUN, ST_TRUTH, STA
 
 CSS_MAX = 12          # phase 12: most photodiodes adcs.css_axes may list (size of adcs.css)
 MANUAL = {"negative": -1.0, "off": 0.0, "positive": 1.0}
+ROLL_STEP = 0.75     # batch 2: auto thrust roll nudge, largest target step as a share of auto_thrust_cone
+ROLL_GATE = 0.5      # batch 2: the roll is nudged only while +Z is within this share of auto_thrust_cone
 
 
 class AdcsModule(SimModule):
@@ -51,6 +53,8 @@ class AdcsModule(SimModule):
         self.o_on = tm.add("adcs.mtq_on_until", unit="s", desc="End of the current torquer on-window (s J2000)",
                            group="internal", entity=E, truth_only=False)
         # Cross-module contract (docs/PHASE2_BRIEF.md): consumed by eps / thermal.
+        self.o_rem = tm.add("adcs.mtq_rem", unit="A*m^2", size=3, desc="Magnetorquer core remanence left after the last firing and degauss (truth; adds to the residual dipole and biases the magnetometer)",
+                            group=G, entity=E, labels=L3)
         self.o_pdem = tm.add("adcs.p_demand", unit="mW", desc="ADCS electrical demand at the load: sensors + magnetorquers",
                              group=G, entity=E, truth_only=False)
         self.o_mag = tm.add("adcs.mag_b", unit="uT", size=3, desc="Magnetometer reading, body (measured)", group=G, entity=E, labels=L3, truth_only=False)
@@ -118,6 +122,11 @@ class AdcsModule(SimModule):
         self.sig_mag = p("adcs.mag_noise")
         self.sig_gyro = p("adcs.gyro_noise")
         self.sig_bias = p("adcs.gyro_bias")
+        # batch 2: temperature drift of the gyro / magnetometer bias, torquer remanence
+        self.gyro_tc, self.mag_tc = p("adcs.gyro_bias_tc"), p("adcs.mag_bias_tc")
+        self.sig_rem = p("adcs.mtq_remanence")
+        d = p("adcs.mag_mtq_dist")
+        self.k_rem = 2e-7 / (d * d * d) if d > 0 else 0.0      # on-axis dipole field, T per A m^2
         self.sig_css = p("adcs.css_noise")
         self.css_min = p("adcs.css_min")
         self.sig_att = p("adcs.att_knowledge_err")
@@ -169,7 +178,7 @@ class AdcsModule(SimModule):
         self.lqr_plan = None             # re-planned with the new weights
         self.au = dict(thrust=bool(p("adcs.auto_thrust")), lead=p("adcs.auto_pass_lead"), half=p("adcs.auto_view_half"),
                        upside=bool(p("adcs.auto_upside_ok")), c_cruise=p("adcs.auto_cruise_cone"), c_pass=p("adcs.auto_pass_cone"),
-                       c_thrust=p("adcs.auto_thrust_cone"), soc=p("adcs.auto_thrust_soc"), keep=p("adcs.auto_sun_keepout"),
+                       c_thrust=p("adcs.auto_thrust_cone"), thrust_roll=str(p("adcs.auto_thrust_roll")), soc=p("adcs.auto_thrust_soc"), keep=p("adcs.auto_sun_keepout"),
                        dwell=p("adcs.auto_sun_dwell"), pass_cam=p("adcs.auto_pass_camera"),
                        pre=p("adcs.auto_pre_align"), gain=p("adcs.auto_gain"), gain_pass=p("adcs.auto_pass_gain"))
         from ..physics.ground import enu_matrix
@@ -224,6 +233,15 @@ class AdcsModule(SimModule):
         self.mag_rb_unit = (float(mb[0]), float(mb[1]), float(mb[2]))
         ma = r2.normal(size=3)
         self.mag_mis_axis = _unit((float(ma[0]), float(ma[1]), float(ma[2])))
+        # batch 2: bias temperature-drift directions and torquer remanence (own streams)
+        r3 = np.random.default_rng([self.ctx.seed, 0x7463])
+        self.gyro_tc_unit = _unit(tuple(float(x) for x in r3.normal(size=3)))
+        self.mag_tc_unit = _unit(tuple(float(x) for x in r3.normal(size=3)))
+        self.rng_rem = np.random.default_rng([self.ctx.seed, 0x726D])
+        self.m_rem = (0.0, 0.0, 0.0)
+        self.i_tobc = _opt(tm, "thermal.t.obc")
+        self.bias_now = self.bias
+        tm.v[self.o_rem:self.o_rem + 3] = 0.0
         self.mekf = None                 # phase 11 D
         self.acc = 0.0                   # phase 13: control steps on whole control periods, as before
         self.est_status = ST_TRUTH
@@ -292,9 +310,22 @@ class AdcsModule(SimModule):
         ib, iw = self.i_bb, self.i_w
         n = self.rng.normal(size=9)
         sm, sg = self.sig_mag, self.sig_gyro
-        mag = self._mag_errors((g(ib), g(ib + 1), g(ib + 2)), (sm * n[0], sm * n[1], sm * n[2]))
-        wt = (g(iw), g(iw + 1), g(iw + 2))
+        # batch 2: bias drift with the OBC board temperature (sensors sit there) and the field of
+        # the torquer remanence at the magnetometer
         bi = self.bias
+        ex = [sm * n[0], sm * n[1], sm * n[2]]
+        if self.i_tobc is not None and (self.gyro_tc or self.mag_tc):
+            dT = g(self.i_tobc) - 298.15
+            gu, mu = self.gyro_tc_unit, self.mag_tc_unit
+            kg, km = self.gyro_tc * dT, self.mag_tc * dT
+            bi = (bi[0] + gu[0] * kg, bi[1] + gu[1] * kg, bi[2] + gu[2] * kg)
+            ex = [ex[k] + mu[k] * km for k in range(3)]
+        if self.k_rem:
+            r = self.m_rem
+            ex = [ex[k] + self.k_rem * r[k] for k in range(3)]
+        self.bias_now = bi
+        mag = self._mag_errors((g(ib), g(ib + 1), g(ib + 2)), (ex[0], ex[1], ex[2]))
+        wt = (g(iw), g(iw + 1), g(iw + 2))
         gyro = (wt[0] + bi[0] + sg * n[3], wt[1] + bi[1] + sg * n[4], wt[2] + bi[2] + sg * n[5])
         frac = g(self.i_frac)
         s = self.i_sunb
@@ -541,6 +572,13 @@ class AdcsModule(SimModule):
         v[o], v[o + 1], v[o + 2] = m
         v[self.o_on] = t1 - self.ctx.clock.dt + self.on_frac * dt   # attitude steps from t1 - tick
         v[self.o_pdem] = 0.0 if self.mode == M_OFF else self.p_sens + self.p_mtq * duty * self.on_frac
+        if self.sig_rem > 0.0 and self.mode != M_OFF and self.on_frac > 0.0 and not self.ideal:
+            # batch 2: each coil that fired keeps a random remanence after its degauss until it fires again
+            n = self.rng_rem.normal(size=3)
+            s_ = self.sig_rem * self.m_max
+            r = self.m_rem
+            self.m_rem = tuple(s_ * float(n[k]) if m[k] != 0.0 else r[k] for k in range(3))
+            v[self.o_rem:self.o_rem + 3] = self.m_rem
         o = self.o_mag
         v[o], v[o + 1], v[o + 2] = mag
         o = self.o_gyro
@@ -673,7 +711,7 @@ class AdcsModule(SimModule):
         v[self.o_esig] = sig
         o = self.o_best
         v[o:o + 3] = b
-        bt = self.bias
+        bt = self.bias_now
         v[self.o_berr] = math.sqrt((b[0] - bt[0]) ** 2 + (b[1] - bt[1]) ** 2 + (b[2] - bt[2]) ** 2)
         v[self.o_est] = st
 
@@ -1013,6 +1051,16 @@ class AdcsModule(SimModule):
             Zt = vh
             xr = tuple(X[k] - dot(X, Zt) * Zt[k] for k in range(3))       # roll about Z: left where it is
             Xt = _unit(xr) if dot(xr, xr) > 1e-6 else _unit(hv)
+            if A["thrust_roll"] == "wings_up" and angle(Z, Zt) < ROLL_GATE * A["c_thrust"]:
+                # batch 2: nudge the roll so +Y (wing cells) faces zenith, plate Y- to nadir. Gravity
+                # gradient alone settles either way up. Only while +Z is inside half the cone, and the step
+                # is capped, so the thrust axis keeps priority.
+                yu = tuple(up[k] - dot(up, Zt) * Zt[k] for k in range(3))
+                if dot(yu, yu) > 1e-6:
+                    xd = cross(_unit(yu), Zt)                            # X that puts +Y up: X = Y x Z
+                    phi = math.atan2(dot(cross(Xt, xd), Zt), dot(Xt, xd))
+                    st = min(abs(phi), ROLL_STEP * A["c_thrust"])
+                    Xt = _rot_vec(Zt, math.copysign(st, phi), Xt)
             free, wff, cone = Zt, w_orb, A["c_thrust"]
         # ---- Sun: do not dwell with it in the camera axis
         if sunlit and angle(Z, sun) < A["keep"]:

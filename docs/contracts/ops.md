@@ -55,16 +55,18 @@ Imaging, Thrusting*). Entering a mode applies `ops.mode_<id>`. Leaving deploy
 switches all burn resistors off; leaving imaging or thrusting early (manual
 mode change, safe) aborts the activity with a `warn` event.
 
-**Deploy sequence**: each attempt switches on `burn_on` of every element not
-yet released (`wing.xp`, `wing.xm`, `antenna`), each off after its own
-`<element>.burn_time`. At the end of the attempt (longest burn time) each
-burned element is released with probability `ops.deploy_p_success`
-(`self.rng`, seeded). Up to `1 + antenna.burn_retries` attempts, separated by
-`ops.deploy_retry_gap`. When all three are released: `sc.deployed = true`,
-event, -> detumble. If attempts run out: `error` event, `sc.deployed` stays
-false, -> detumble. Per-element state: `ops.deployed[3]`, attempts:
-`ops.deploy_attempt`. A manual `set_mode deploy` re-runs it for unreleased
-elements.
+**Deploy sequence** (batch 2: single release): the antenna is wrapped around
+both wings and held by one dyneema line on the antenna burn resistor. Each
+attempt switches on `antenna.burn_on` for `antenna.burn_time`; at its end one
+roll with probability `ops.deploy_p_success` (`self.rng`, seeded) releases the
+antenna and both wings together. Up to `1 + antenna.burn_retries` attempts,
+separated by `ops.deploy_retry_gap`. Released: `sc.deployed = true`, event,
+-> detumble. If attempts run out: `error` event, `sc.deployed` stays false,
+-> detumble. While stowed the wrapped antenna covers half of each wing's outer
+cells and a third of the Z- cells (`eps.stowed_wing_cover`,
+`eps.stowed_zm_cover`), and the radio has `antenna.wrap` loss. Per-element
+state: `ops.deployed[3]` (all three change together), attempts:
+`ops.deploy_attempt`. A manual `set_mode deploy` re-runs it.
 
 **Attitude (phase 6)**: the sequencer makes only two automatic attitude
 changes: `adcs.mode=detumble` when entering detumble (after deployment), then
@@ -200,8 +202,8 @@ detumble done below 0.5 deg/s for 60 s; safe below 20 % SOC, recover above
 
 * Uplink is instant and lossless while `comms.ul_ok` (no packets, no bit
   rate, no command acknowledgement downlinked).
-* Partial deployment: comms, illumination and thermal see one flag,
-  `sc.deployed`, set only when all three elements are released.
+* Single release (batch 2): there is no partial deployment; comms,
+  illumination, EPS and thermal see one flag, `sc.deployed`.
 * Mode timing has the 1 s step granularity (burns shorter than a step last one step).
 * Thruster: constant mass, no torque, no thrust misalignment, no
   per-pulse charging dynamics (`vat.duty` only sets the power draw).
@@ -484,7 +486,7 @@ satellite.yaml): one parameter per fault, plus four settings (group `fault setti
 | `mag` | none, dropout, bias_jump | adcs sensors | reads 0 / + `mag_bias_jump` in a random direction (drawn at injection, seeded) |
 | `gyro` | none, dropout, bias_jump | adcs sensors | reads 0 / + `gyro_bias_jump` in a random direction |
 | `css_dead` | bool | adcs sensors | all photodiodes 0, no sun vector |
-| `deploy_wing_xp/_xm/_antenna` | bool | ops deploy | every burn of that element fails ("<e> not released (attempt N)") |
+| `release_stuck` | bool | ops deploy | batch 2, single release: every burn of the release line fails ("Release not achieved (attempt N)"); antenna stays wrapped, wings stowed |
 | `mppt_dead` | none, zm, ym, yp, xp, xm | eps | that MPPT's cells deliver 0 (sunlight stays as heat); eps event "MPPT k: no output with ... mW of sunlight" once |
 | `panel_degraded` | none, faces, wing_xp, wing_xm | eps | cell output x `panel_factor` (a wing: both sides) |
 | `radio_silent` | bool | comms | no TX, no RX: dl/ul not ok, link down, packet in flight returned for re-send, power = p_rx |
@@ -496,7 +498,7 @@ satellite.yaml): one parameter per fault, plus four settings (group `fault setti
 
 Channels (entity `faults`, all truth only): `faults.mtq[3]` (codes), `faults.mag`,
 `faults.mag_bias[3]`, `faults.gyro`, `faults.gyro_bias[3]`, `faults.css_dead`,
-`faults.deploy[3]`, `faults.mppt_dead`, `faults.panel`, `faults.panel_factor`,
+`faults.deploy[1]`, `faults.mppt_dead`, `faults.panel`, `faults.panel_factor`,
 `faults.radio_silent` (fault or reset window), `faults.tx_degrade`, `faults.heater`,
 `faults.therm_offset`, `faults.obc_reboots` (counter, ops reacts on increments),
 `faults.active`. The affected modules read them (marked "phase 11 C"); each hook is

@@ -21,7 +21,7 @@ HEATER_CODES = ["none", "stuck_on", "stuck_off"]
 MPPT_OPTS = ["none", "zm", "ym", "yp", "xp", "xm"]
 PANEL_OPTS = ["none", "zm", "ym", "yp", "xp", "xm", "wing_xp", "wing_xm"]
 SETTINGS_GROUP = "fault settings"
-DEPLOY_KEYS = ("deploy_wing_xp", "deploy_wing_xm", "deploy_antenna")
+DEPLOY_KEYS = ("release_stuck",)   # batch 2: single release (antenna wrapped around both wings)
 
 
 def fault_keys(params) -> list[str]:
@@ -44,7 +44,7 @@ class FaultsModule(SimModule):
         self.o_gyro = a("faults.gyro", unit="-", desc="Gyro fault", group=G, entity=E, kind="enum", enum=SENSOR_CODES)
         self.o_gyrob = a("faults.gyro_bias", unit="deg/s", size=3, desc="Gyro bias added by the fault, body", group=G, entity=E, labels=["x", "y", "z"])
         self.o_css = a("faults.css_dead", unit="-", desc="Coarse sun sensors dead", group=G, entity=E, kind="bool")
-        self.o_dep = a("faults.deploy", unit="-", size=3, desc="Element never releases: wing X+, wing X-, antenna", group=G, entity=E, labels=["wing.xp", "wing.xm", "antenna"])
+        self.o_dep = a("faults.deploy", unit="-", size=1, desc="Release stuck: the antenna and wings never release", group=G, entity=E)
         self.o_mppt = a("faults.mppt_dead", unit="-", desc="Dead MPPT", group=G, entity=E, kind="enum", enum=MPPT_OPTS)
         self.o_panel = a("faults.panel", unit="-", desc="Degraded solar panel", group=G, entity=E, kind="enum", enum=PANEL_OPTS)
         self.o_pfac = a("faults.panel_factor", unit="%", desc="Output of the degraded panel", group=G, entity=E)

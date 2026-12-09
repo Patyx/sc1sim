@@ -64,7 +64,8 @@ def test_torquer_faults():
 
 def test_sensor_faults():
     sim = Simulation()
-    sim.start_mission(dict(DEPLOYED))
+    # batch 2: no torquer remanence / magnetometer drift here, so the jump is checked against white noise
+    sim.start_mission(dict(DEPLOYED, **{"adcs.mtq_remanence": 0.0, "adcs.mag_bias_tc": 0.0}))
     sim.set_param("adcs.mode", "detumble")
     tm = sim.tm
     sim.run_for(3)
@@ -74,7 +75,7 @@ def test_sensor_faults():
     assert np.all(tm.get("adcs.mag_b") == 0.0)
     gb = tm.get("faults.gyro_bias")
     assert abs(np.linalg.norm(gb) - sim.params.get("faults.gyro_bias_jump")) < 1e-12
-    base = sim.module("adcs").bias
+    base = sim.module("adcs").bias_now       # batch 2: turn-on bias + temperature drift
     err = tm.get("adcs.gyro_b") - tm.get("att.w_b") - gb - np.array(base)
     assert np.linalg.norm(err) < 6 * sim.params.get("adcs.gyro_noise") + 1e-6   # within the white noise
     sim.set_param("faults.mag", "bias_jump")
@@ -98,14 +99,14 @@ def test_sensor_faults():
 def test_deploy_fault():
     sim = Simulation()
     sim.start_mission({"sc.deploy_timer": 20.0, "ops.deploy_p_success": 1.0, "antenna.burn_retries": 2,
-                       "ops.deploy_retry_gap": 5.0, "faults.deploy_wing_xp": True, "att.model": "ideal"})
+                       "ops.deploy_retry_gap": 5.0, "faults.release_stuck": True, "att.model": "ideal"})
     sim.run_for(80)
     dep = sim.tm.get("ops.deployed")
     msgs = _msgs(sim)
-    assert list(dep) == [0.0, 1.0, 1.0] and sim.params.get("sc.deployed") is False
-    assert sum("wing.xp not released" in m for m in msgs) == 3
-    assert any("Fault active at mission start: faults.deploy_wing_xp" in m for m in msgs)
-    RESULTS["deploy"] = "wing X+ burn failed 3 times, wing X- and antenna released, sc.deployed stays false"
+    assert list(dep) == [0.0, 0.0, 0.0] and sim.params.get("sc.deployed") is False
+    assert sum("Release not achieved" in m for m in msgs) == 3
+    assert any("Fault active at mission start: faults.release_stuck" in m for m in msgs)
+    RESULTS["deploy"] = "release burn failed 3 times, everything stays stowed, sc.deployed stays false"
 
 
 def test_power_faults():

@@ -18,10 +18,10 @@ entities:
     desc: PocketQube 1P student nanosatellite, Politechnika Slaska, Gliwice
     params:
       mass: {value: 0.250, unit: kg, min: 0.05, max: 0.5, desc: "Total mass (constant)"}
-      body_size: {value: [55, 55, 55], unit: mm, min: 40, max: 70, group: geometry, desc: "Body cube edge lengths X, Y, Z (nominal 1P is 50 mm; real body slightly larger)"}
+      body_size: {value: [52, 52, 52], unit: mm, min: 40, max: 70, group: geometry, desc: "Body cube edge lengths X, Y, Z (1P is 50 mm; 52 mm counts the solar panels on the faces)"}
       com: {value: [0, 0, 0], unit: mm, min: -20, max: 20, desc: "Centre of mass in body frame (origin = cube centre)"}
-      inertia_stowed: {value: [1.2604e-4, 0, 0, 0, 1.2604e-4, 0, 0, 0, 1.2604e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings stowed, row-major 3x3 (uniform cube m*s^2/6)"}
-      inertia_deployed: {value: [1.633e-4, 0, 0, 0, 1.474e-4, 0, 0, 0, 1.847e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings deployed, row-major 3x3 (two 10 g wings moved as point masses)"} # ASSUMED
+      inertia_stowed: {value: [1.1267e-4, 0, 0, 0, 1.1267e-4, 0, 0, 0, 1.1267e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings stowed, row-major 3x3 (uniform cube m*s^2/6)"}
+      inertia_deployed: {value: [1.478e-4, 0, 0, 0, 1.343e-4, 0, 0, 0, 1.694e-4], unit: kg*m^2, min: -0.01, max: 0.01, desc: "Inertia tensor about CoM, wings deployed, row-major 3x3 (two 10 g wings moved as point masses from the X faces to their deployed centres, 52 mm body)"} # ASSUMED
       deploy_timer: {value: 15, unit: min, min: 0, max: 120, group: deploy, desc: "Deployment timer after ejection (antenna, wings)"}
       deployed: {value: true, group: deploy, desc: "Wings and antenna deployed (a later sequencer will drive this; editable live)"}
       t_init: {value: 20, unit: degC, min: -40, max: 60, group: thermal, desc: "Initial temperature of all nodes at ejection"} # ASSUMED
@@ -90,7 +90,7 @@ entities:
       cell_area: {value: 1584, unit: mm^2, min: 0, max: 3712, desc: "Total cell area"}
       plate_x: {value: 58, unit: mm, min: 50, max: 80, group: geometry, desc: "Bottom plate size along X"}
       plate_z: {value: 64, unit: mm, min: 50, max: 80, group: geometry, desc: "Bottom plate size along Z"}
-      plate_t: {value: 1.6, unit: mm, min: 0.5, max: 5, group: geometry, desc: "Bottom plate thickness"} # ASSUMED
+      plate_t: {value: 2, unit: mm, min: 0.5, max: 5, group: geometry, desc: "Bottom plate thickness (Y- side, kill switches)"}
       mppt: {value: mppt.ym, type: str, desc: "MPPT this panel feeds"}
       alpha_cell: {value: 0.91, unit: "-", min: 0, max: 1, group: thermal, desc: "Solar absorptivity of the cells"} # ASSUMED
       eps_cell: {value: 0.85, unit: "-", min: 0, max: 1, group: thermal, desc: "IR emissivity of the cells"} # ASSUMED
@@ -206,7 +206,8 @@ entities:
       burn_on: {value: false, group: deploy, desc: "Burn resistor energised (a later sequencer drives this)"}
       burn_retries: {value: 10, unit: "-", min: 0, max: 20, group: deploy, desc: "Maximum retries"}
       null_floor: {value: -20, unit: dBi, min: -60, max: 0, desc: "Gain floor in the pattern nulls along X (body, wings and feed fill the nulls)"} # ASSUMED
-      stowed_loss: {value: 20, unit: dB, min: 0, max: 60, desc: "Extra loss while the antenna is wrapped (sc.deployed false); no pattern then"} # ASSUMED
+      wrap: {value: spiral, options: [spiral, belt, custom], desc: "How the antenna sits while wrapped around the stowed wings (sc.deployed false): spiral arrangement -10 dB, belt arrangement -20 dB, custom = stowed_loss; no pattern then"} # ASSUMED
+      stowed_loss: {value: 20, unit: dB, min: 0, max: 60, desc: "Extra loss while the antenna is wrapped, used when wrap = custom"} # ASSUMED
       # phase 4: tape antenna thermal node (mass = 2 x element_len x tape_width x thickness x density)
       thickness: {value: 0.5, unit: mm, min: 0.05, max: 3, group: thermal, desc: "Tape thickness (stainless steel)"}
       density: {value: 7900, unit: kg/m^3, min: 1000, max: 20000, group: thermal, desc: "Tape material density (stainless steel)"}
@@ -258,6 +259,16 @@ entities:
       mppt_min_input: {value: 5, unit: mW, min: 0, max: 200, desc: "MPPT start-up minimum: an MPPT whose cell input is below this delivers nothing (its cells give 0)"} # ASSUMED
       adcs_stages: {value: 1, unit: "-", min: 0, max: 3, desc: "Conversion stages for adcs.p_demand"}
       comms_stages: {value: 0, unit: "-", min: 0, max: 3, desc: "Conversion stages for comms.p_demand"}
+      # batch 2: cells shaded by the wrapped antenna while stowed (sc.deployed false)
+      stowed_wing_cover: {value: 50, unit: "%", min: 0, max: 100, group: stowed, desc: "Share of each wing's outer cells covered by the wrapped antenna while stowed (one of the two panels)"}
+      stowed_zm_cover: {value: 33, unit: "%", min: 0, max: 100, group: stowed, desc: "Share of the Z- (thruster side) cells covered while stowed"}
+      # batch 2: passive draw per subsystem, battery side, on in every mode (regulators, pull-ups, sensors idle, leakage); guessed from the block diagram, to be measured
+      q_eps: {value: 5, unit: mW, min: 0, max: 100, group: passive, desc: "EPS passive draw: fuel gauge MAX17055, buck-boost TPS631000 quiescent, MPPT controllers, eFuses, thermistor dividers"} # ASSUMED
+      q_adcs: {value: 4.5, unit: mW, min: 0, max: 100, group: passive, desc: "ADCS passive draw: IMU and magnetometer idle, DRV8838 sleep, sun-sensor amplifiers"} # ASSUMED
+      q_obc: {value: 5, unit: mW, min: 0, max: 100, group: passive, desc: "OBC and payload passive draw: 1.1 V regulator, watchdog TPS3850 + TPL5010, flash and microSD standby, radiation sensor charge amp"} # ASSUMED
+      q_radio: {value: 0.5, unit: mW, min: 0, max: 100, group: passive, desc: "Radio passive draw (module leakage, load switch)"} # ASSUMED
+      q_camera: {value: 0.1, unit: mW, min: 0, max: 100, group: passive, desc: "Camera passive draw (switched off)"} # ASSUMED
+      q_vat: {value: 0.1, unit: mW, min: 0, max: 100, group: passive, desc: "Thruster electronics passive draw (LT3461A shut down)"} # ASSUMED
       loss_node: {value: frame, options: [frame, obc, battery, zp, zm, yp, ym, xp, xm], group: thermal, desc: "Thermal node heated by MPPT and converter losses (and housekeeping, ADCS)"} # ASSUMED
   mppt.zm:
     name: MPPT Z-
@@ -303,7 +314,7 @@ entities:
     params:
       capacity: {value: 1600, unit: mAh, min: 100, max: 5000, desc: "Rated capacity"}
       v_nom: {value: 3.7, unit: V, min: 2.5, max: 4.2, desc: "Nominal voltage"}
-      soc_init: {value: 80, unit: "%", min: 0, max: 100, desc: "State of charge at ejection"} # ASSUMED
+      soc_init: {value: 30, unit: "%", min: 0, max: 100, desc: "State of charge at ejection (30 %: safe storage charge; the kill switches hold the draw to microamps until ejection)"}
       mli: {value: true, group: thermal, desc: "Wrapped in multi-layer insulation"}
       mli_eps: {value: 0.05, unit: "-", min: 0.005, max: 1, group: thermal, desc: "MLI effective emittance (radiation between the battery and the faces' inner sides goes through it). Light blanket: ~6 layers of mylar with nylon net, small and with seams: ~0.05; a thick, well-made blanket ~0.01-0.02"} # ASSUMED
       heater_power: {value: 500, unit: mW, min: 0, max: 2000, group: thermal, desc: "Heater power"}
@@ -485,6 +496,7 @@ entities:
       auto_pass_cone: {value: 25, unit: deg, min: 1, max: 90, group: auto, desc: "auto mode: pass tolerance (antenna X vs the Yagi element); the torquers only correct beyond half of it"}
       auto_pass_camera: {value: down, options: [down, free], group: auto, desc: "auto mode, passes: the roll about the antenna axis turns the camera as far down as it goes (down), or is left where it is (free: less turning)"}
       auto_thrust_cone: {value: 15, unit: deg, min: 1, max: 60, group: auto, desc: "auto mode: thrust tolerance (+Z vs the velocity); also the firing gate when auto_thrust drives the thruster"}
+      auto_thrust_roll: {value: wings_up, options: [wings_up, free], group: auto, desc: "auto mode, thrust: roll about the thrust axis. wings_up: nudged so +Y (wing cells) faces zenith and the plate Y- faces nadir; free: left where it is (gravity gradient settles either way up)"}
       auto_thrust_soc: {value: 60, unit: "%", min: 0, max: 100, group: auto, desc: "auto mode: thrust only above this state of charge"} # ASSUMED
       auto_cruise_cone: {value: 15, unit: deg, min: 1, max: 90, group: auto, desc: "auto mode: cruise tolerance (antenna level, camera tilt)"} # ASSUMED
       auto_view_half: {value: 55, unit: deg, min: 5, max: 90, group: auto, desc: "auto mode: half of the camera's field of view (110 deg camera): in cruise the camera is tilted so the horizon sits at the edge of the view (from 525 km: 67.5 - 55 = 12.5 deg from nadir)"}
@@ -503,6 +515,10 @@ entities:
       gyro_bias: {value: 0.02, unit: deg/s, min: 0, max: 5, group: sensors, desc: "Gyro bias, 1-sigma per axis (drawn at mission start)"} # ASSUMED
       css_axes: {value: "+X,+Y,+Z", type: str, group: sensors, desc: "Normals of the coarse sun sensor photodiodes: any number (1-12) of comma-separated signed body axes, e.g. +X,-X,+Y,-Y,+Z,-Z (adcs.css lists them in this order)"} # ASSUMED
       mag_bias: {value: [0, 0, 0], unit: uT, min: -100, max: 100, group: sensors, desc: "Magnetometer hard-iron bias (fixed offset per body axis, not known to the filter)"} # ASSUMED
+      gyro_bias_tc: {value: 0.015, unit: deg/s/K, min: 0, max: 0.2, group: sensors, desc: "Gyro bias drift with temperature (OBC board node, from 25 degC), along a random fixed direction. ISM330IS class +-0.015, ISM330DHCX +-0.005"} # ASSUMED
+      mag_bias_tc: {value: 0.0024, unit: uT/K, min: 0, max: 1, group: sensors, desc: "Magnetometer offset drift with temperature (OBC board node, from 25 degC), random fixed direction. MMC5983MA: 3 mG over -40..85 degC"} # ASSUMED
+      mtq_remanence: {value: 0.1, unit: "%", min: 0, max: 20, group: sensors, desc: "Iron-core torquer remanence left after the degauss, 1-sigma per coil as a share of mtq_dipole; redrawn after each firing, kept until the coil fires again. Adds to the residual dipole and biases the magnetometer"} # ASSUMED
+      mag_mtq_dist: {value: 25, unit: mm, min: 5, max: 100, group: sensors, desc: "Magnetometer distance from the torquer cores (on-axis dipole field: 2e-7 m / d^3)"} # ASSUMED
       mag_bias_rand: {value: 0, unit: uT, min: 0, max: 50, group: sensors, desc: "Magnetometer random bias, 1-sigma per axis, drawn at mission start (on top of mag_bias)"} # ASSUMED
       mag_scale: {value: [0, 0, 0], unit: "%", min: -20, max: 20, group: sensors, desc: "Magnetometer scale-factor error per axis (soft iron / gain)"} # ASSUMED
       mag_misalign: {value: 0, unit: deg, min: 0, max: 20, group: sensors, desc: "Magnetometer misalignment: its axes are rotated by this angle about a fixed random axis (drawn at mission start)"} # ASSUMED
@@ -510,7 +526,7 @@ entities:
       css_noise: {value: 1, unit: "%", min: 0, max: 20, group: sensors, desc: "Photodiode noise, 1-sigma, fraction of full scale"} # ASSUMED
       css_min: {value: 20, unit: "%", min: 0, max: 100, group: sensors, desc: "CSS estimate valid when sunlit and the photodiode sum exceeds this"} # ASSUMED
       # phase 11 D: attitude estimator (physics/estimator.py)
-      estimator: {value: truth_noise, options: [truth_noise, estimator], group: estimator, desc: "Attitude knowledge for the controllers. truth_noise: true attitude + att_knowledge_err noise (as before). estimator: MEKF (attitude + gyro bias) propagated on the gyro, always corrected with the magnetometer, plus each sunlit photodiode as an extra check (a single lit one counts); controllers use its attitude and bias-corrected rates"}
+      estimator: {value: estimator, options: [truth_noise, estimator], group: estimator, desc: "Attitude knowledge for the controllers. truth_noise: true attitude + att_knowledge_err noise (as before). estimator: MEKF (attitude + gyro bias) propagated on the gyro, always corrected with the magnetometer, plus each sunlit photodiode as an extra check (a single lit one counts); controllers use its attitude and bias-corrected rates"}
       est_triad_init: {value: true, group: estimator, desc: "Start the estimator from a TRIAD solution (field + Sun) at the first sun fix; off: start from the wrong initial guess and let the filter converge"}
       est_rate: {value: 5, unit: Hz, min: 1, max: 10, restart: true, group: estimator, desc: "Estimator update rate: gyro propagation every step, magnetometer only in torquer-off windows, sun sensors when lit. The controller stays at 1 Hz. Higher = more CPU (research runs and the ADCS bench slow down; skip and high warp run at 1 Hz anyway)"}
       est_init_err: {value: 30, unit: deg, min: 0, max: 180, group: estimator, desc: "Error of the initial attitude guess when the estimator starts (random axis)"} # ASSUMED
@@ -548,38 +564,38 @@ entities:
     group: limits
     desc: Min / max operating temperature per thermal node, battery charge window, alarm thresholds. Values outside show amber/red and log alarm events.
     params:
-      t_zp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Z+ front face min temp", desc: "Minimum operating temperature: Z+ front face"} # ASSUMED
-      t_zp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Z+ front face max temp", desc: "Maximum operating temperature: Z+ front face"} # ASSUMED
-      t_zm_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Z- back face (cells) min temp", desc: "Minimum operating temperature: Z- back face (cells)"} # ASSUMED
-      t_zm_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Z- back face (cells) max temp", desc: "Maximum operating temperature: Z- back face (cells)"} # ASSUMED
-      t_yp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Y+ top face (cells) min temp", desc: "Minimum operating temperature: Y+ top face (cells)"} # ASSUMED
-      t_yp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Y+ top face (cells) max temp", desc: "Maximum operating temperature: Y+ top face (cells)"} # ASSUMED
-      t_ym_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Y- bottom plate (cells) min temp", desc: "Minimum operating temperature: Y- bottom plate (cells)"} # ASSUMED
-      t_ym_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Y- bottom plate (cells) max temp", desc: "Maximum operating temperature: Y- bottom plate (cells)"} # ASSUMED
-      t_xp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "X+ side face (cells) min temp", desc: "Minimum operating temperature: X+ side face (cells)"} # ASSUMED
-      t_xp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "X+ side face (cells) max temp", desc: "Maximum operating temperature: X+ side face (cells)"} # ASSUMED
-      t_xm_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "X- side face (cells) min temp", desc: "Minimum operating temperature: X- side face (cells)"} # ASSUMED
-      t_xm_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "X- side face (cells) max temp", desc: "Maximum operating temperature: X- side face (cells)"} # ASSUMED
-      t_wing_xp_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X+ (cells) min temp", desc: "Minimum operating temperature: Wing X+ (cells)"} # ASSUMED
-      t_wing_xp_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X+ (cells) max temp", desc: "Maximum operating temperature: Wing X+ (cells)"} # ASSUMED
-      t_wing_xm_min: {value: -100, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X- (cells) min temp", desc: "Minimum operating temperature: Wing X- (cells)"} # ASSUMED
-      t_wing_xm_max: {value: 125, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X- (cells) max temp", desc: "Maximum operating temperature: Wing X- (cells)"} # ASSUMED
-      t_battery_min: {value: -20, unit: degC, min: -150, max: 150, group: temperature, label: "Battery, discharge range min temp", desc: "Minimum operating temperature: Battery, discharge range"} # ASSUMED
-      t_battery_max: {value: 60, unit: degC, min: -150, max: 150, group: temperature, label: "Battery, discharge range max temp", desc: "Maximum operating temperature: Battery, discharge range"} # ASSUMED
-      t_obc_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "OBC electronics min temp", desc: "Minimum operating temperature: OBC electronics"} # ASSUMED
-      t_obc_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "OBC electronics max temp", desc: "Maximum operating temperature: OBC electronics"} # ASSUMED
-      t_radio_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Radio electronics min temp", desc: "Minimum operating temperature: Radio electronics"} # ASSUMED
-      t_radio_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Radio electronics max temp", desc: "Maximum operating temperature: Radio electronics"} # ASSUMED
-      t_camera_min: {value: -30, unit: degC, min: -150, max: 150, group: temperature, label: "Camera min temp", desc: "Minimum operating temperature: Camera"} # ASSUMED
-      t_camera_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Camera max temp", desc: "Maximum operating temperature: Camera"} # ASSUMED
-      t_vat_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Thruster electronics min temp", desc: "Minimum operating temperature: Thruster electronics"} # ASSUMED
-      t_vat_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Thruster electronics max temp", desc: "Maximum operating temperature: Thruster electronics"} # ASSUMED
-      t_frame_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Frame / EPS electronics min temp", desc: "Minimum operating temperature: Frame / EPS electronics"} # ASSUMED
-      t_frame_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Frame / EPS electronics max temp", desc: "Maximum operating temperature: Frame / EPS electronics"} # ASSUMED
+      t_zp_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Z+ front face min temp", desc: "Minimum operating temperature: Z+ front face (FR-4 board with parts, -40 to 85 degC assumed)"} # ASSUMED
+      t_zp_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Z+ front face max temp", desc: "Maximum operating temperature: Z+ front face (FR-4 board with parts, -40 to 85 degC assumed)"} # ASSUMED
+      t_zm_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Z- back face (cells) min temp", desc: "Minimum operating temperature: Z- back face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_zm_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "Z- back face (cells) max temp", desc: "Maximum operating temperature: Z- back face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_yp_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Y+ top face (cells) min temp", desc: "Minimum operating temperature: Y+ top face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_yp_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "Y+ top face (cells) max temp", desc: "Maximum operating temperature: Y+ top face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_ym_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Y- bottom plate (cells) min temp", desc: "Minimum operating temperature: Y- bottom plate (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_ym_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "Y- bottom plate (cells) max temp", desc: "Maximum operating temperature: Y- bottom plate (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_xp_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "X+ side face (cells) min temp", desc: "Minimum operating temperature: X+ side face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_xp_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "X+ side face (cells) max temp", desc: "Maximum operating temperature: X+ side face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_xm_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "X- side face (cells) min temp", desc: "Minimum operating temperature: X- side face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_xm_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "X- side face (cells) max temp", desc: "Maximum operating temperature: X- side face (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_wing_xp_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X+ (cells) min temp", desc: "Minimum operating temperature: Wing X+ (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_wing_xp_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X+ (cells) max temp", desc: "Maximum operating temperature: Wing X+ (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_wing_xm_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X- (cells) min temp", desc: "Minimum operating temperature: Wing X- (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_wing_xm_max: {value: 90, unit: degC, min: -150, max: 150, group: temperature, label: "Wing X- (cells) max temp", desc: "Maximum operating temperature: Wing X- (cells) (KXOB25 / KXOB201K04TF cells: -40 to 90 degC)"}
+      t_battery_min: {value: -20, unit: degC, min: -150, max: 150, group: temperature, label: "Battery, discharge range min temp", desc: "Minimum operating temperature: Battery, discharge range (Keeppower UH1835P2 discharge range)"}
+      t_battery_max: {value: 60, unit: degC, min: -150, max: 150, group: temperature, label: "Battery, discharge range max temp", desc: "Maximum operating temperature: Battery, discharge range (Keeppower UH1835P2 discharge range)"}
+      t_obc_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "OBC electronics min temp", desc: "Minimum operating temperature: OBC electronics (ESP32-P4, NAND, industrial microSD: -40 to 85 degC)"} # ASSUMED
+      t_obc_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "OBC electronics max temp", desc: "Maximum operating temperature: OBC electronics (ESP32-P4, NAND, industrial microSD: -40 to 85 degC)"} # ASSUMED
+      t_radio_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Radio electronics min temp", desc: "Minimum operating temperature: Radio electronics (LoRa1268F30-Mini: -40 to 85 degC)"} # ASSUMED
+      t_radio_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Radio electronics max temp", desc: "Maximum operating temperature: Radio electronics (LoRa1268F30-Mini: -40 to 85 degC)"} # ASSUMED
+      t_camera_min: {value: 0, unit: degC, min: -150, max: 150, group: temperature, label: "Camera min temp", desc: "Minimum operating temperature: Camera (Arducam IMX462 boards: 0 to 70 degC)"} # ASSUMED
+      t_camera_max: {value: 70, unit: degC, min: -150, max: 150, group: temperature, label: "Camera max temp", desc: "Maximum operating temperature: Camera (Arducam IMX462 boards: 0 to 70 degC)"} # ASSUMED
+      t_vat_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Thruster electronics min temp", desc: "Minimum operating temperature: Thruster electronics (custom build: -40 to 85 degC)"}
+      t_vat_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Thruster electronics max temp", desc: "Maximum operating temperature: Thruster electronics (custom build: -40 to 85 degC)"}
+      t_frame_min: {value: -40, unit: degC, min: -150, max: 150, group: temperature, label: "Frame / EPS electronics min temp", desc: "Minimum operating temperature: Frame / EPS electronics (MAX17055, BQ25504, SPV1040, ISM330IS: -40 to 85 degC)"} # ASSUMED
+      t_frame_max: {value: 85, unit: degC, min: -150, max: 150, group: temperature, label: "Frame / EPS electronics max temp", desc: "Maximum operating temperature: Frame / EPS electronics (MAX17055, BQ25504, SPV1040, ISM330IS: -40 to 85 degC)"} # ASSUMED
       t_antenna_min: {value: -150, unit: degC, min: -200, max: 200, group: temperature, label: "Antenna tape min temp", desc: "Minimum operating temperature: tape antenna"} # ASSUMED
       t_antenna_max: {value: 150, unit: degC, min: -200, max: 200, group: temperature, label: "Antenna tape max temp", desc: "Maximum operating temperature: tape antenna"} # ASSUMED
-      t_battery_chg_min: {value: 0, unit: degC, min: -40, max: 60, group: temperature, label: "Battery charge min temp", desc: "Battery charging window, lower bound (outside the window shows amber)"} # ASSUMED
-      t_battery_chg_max: {value: 45, unit: degC, min: -40, max: 80, group: temperature, label: "Battery charge max temp", desc: "Battery charging window, upper bound (outside the window shows amber)"} # ASSUMED
+      t_battery_chg_min: {value: 0, unit: degC, min: -40, max: 60, group: temperature, label: "Battery charge min temp", desc: "Battery charging window, lower bound (outside the window shows amber) (Keeppower UH1835P2 charge range)"}
+      t_battery_chg_max: {value: 45, unit: degC, min: -40, max: 80, group: temperature, label: "Battery charge max temp", desc: "Battery charging window, upper bound (outside the window shows amber) (Keeppower UH1835P2 charge range)"}
       warn_band: {value: 5, unit: K, min: 0, max: 30, group: temperature, label: "Temperature warning band", desc: "Amber when a temperature is within this distance of a limit"} # ASSUMED
       soc_min: {value: 20, unit: "%", min: 0, max: 100, group: power, label: "Low battery alarm", desc: "Battery state of charge alarm threshold (red below, amber within 10 % above)"} # ASSUMED
       margin_min: {value: 0, unit: dB, min: -20, max: 20, group: link, label: "Link margin alarm", desc: "Downlink margin alarm threshold while the satellite is in view (amber within 3 dB above)"} # ASSUMED
@@ -643,7 +659,7 @@ entities:
     params:
       start_deployed: {value: false, restart: true, desc: "Start the mission already deployed, in nominal mode (else stowed, in pre-deploy wait)"}
       auto: {value: true, desc: "Automatic mode transitions (deploy timer, detumble done, safe, comms pass); off = modes change only by command"}
-      deploy_p_success: {value: 90, unit: "%", min: 0, max: 100, group: deploy, desc: "Probability that one burn attempt releases an element (each wing and the antenna rolled separately)"} # ASSUMED
+      deploy_p_success: {value: 90, unit: "%", min: 0, max: 100, group: deploy, desc: "Probability that one burn attempt releases the antenna and both wings (single release, one roll)"} # ASSUMED
       deploy_retry_gap: {value: 60, unit: s, min: 0, max: 3600, group: deploy, desc: "Wait between the end of a burn attempt and the next one (attempts = 1 + antenna.burn_retries)"} # ASSUMED
       detumble_rate: {value: 0.5, unit: deg/s, min: 0.01, max: 10, group: transitions, desc: "Detumble mode ends when the measured body rate (adcs.rate) stays below this ..."} # ASSUMED
       detumble_hold: {value: 60, unit: s, min: 0, max: 3600, group: transitions, desc: "... for this long; then nominal"} # ASSUMED
@@ -686,9 +702,7 @@ entities:
       mag: {value: none, options: [none, dropout, bias_jump], group: adcs, desc: "Magnetometer fault: dropout (reads zero) or a sudden bias of mag_bias_jump in a random direction"}
       gyro: {value: none, options: [none, dropout, bias_jump], group: adcs, desc: "Gyro fault: dropout (reads zero) or a sudden bias of gyro_bias_jump in a random direction"}
       css_dead: {value: false, group: adcs, desc: "Coarse sun sensors dead: all photodiodes read zero, no sun vector"}
-      deploy_wing_xp: {value: false, group: deploy, desc: "Wing X+ never releases: every burn fails"}
-      deploy_wing_xm: {value: false, group: deploy, desc: "Wing X- never releases: every burn fails"}
-      deploy_antenna: {value: false, group: deploy, desc: "Antenna never releases: every burn fails"}
+      release_stuck: {value: false, group: deploy, desc: "Release stuck: every burn of the release line fails; the antenna stays wrapped around the stowed wings"}
       mppt_dead: {value: none, options: [none, zm, ym, yp, xp, xm], group: power, desc: "One MPPT dead: its cells deliver nothing (the sunlight stays on the panel as heat)"}
       panel_degraded: {value: none, options: [none, zm, ym, yp, xp, xm, wing_xp, wing_xm], group: power, desc: "One solar panel degraded to panel_factor of its output (a wing: both sides)"}
       radio_silent: {value: false, group: radio, desc: "Radio silent: no transmission and no reception (link down both ways) until cleared; give a duration for a timed outage"}

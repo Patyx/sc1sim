@@ -1,0 +1,539 @@
+{
+ "name": "SC1 batch 2",
+ "note": "Second engineering batch. Model as of batch 2: 52 mm body, 2 mm Y- plate, single release (antenna wrapped around the wings), stowed cell shading, battery 30 % at release, MEKF estimator, gyro / magnetometer temperature drift, torquer remanence, passive draw per subsystem, real part temperature limits, fixed radio TX draw. Real Transporter planes: LTAN 22:30, 01:30, 10:30. SI units throughout: LTAN and times in s, angles in rad, rates in rad/s, fields in T, capacity in C (1 mAh = 3.6 C), shares as fractions. Runs start from release unless a sweep overrides it. Sweeps run in this order; cancelling keeps every finished run.",
+ "workers": 6,
+ "defaults": {
+  "att_model": "dynamic",
+  "duration_days": 1
+ },
+ "sweeps": [
+  {
+   "name": "Release to first contact",
+   "kind": "oat",
+   "duration_days": 1,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "From ejection at 30 % charge: deploy timer, single release, detumble, first passes. Tip-off, starting charge, release odds.",
+   "params": [
+    {
+     "id": "att.tipoff_rate",
+     "label": "tip-off rate [rad/s]",
+     "values": [
+      0.03490658503988659,
+      0.17453292519943295,
+      0.3490658503988659
+     ]
+    },
+    {
+     "id": "battery.soc_init",
+     "label": "charge at release",
+     "values": [
+      0.2,
+      0.5
+     ]
+    },
+    {
+     "id": "sc.deploy_timer",
+     "label": "deploy timer [s]",
+     "values": [
+      1800.0,
+      2700.0
+     ]
+    },
+    {
+     "id": "ops.deploy_p_success",
+     "label": "release odds per burn",
+     "values": [
+      0.3
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Stuck release",
+   "kind": "grid",
+   "duration_days": 3,
+   "note": "Release never happens: antenna wrapped, half of each wing's outer cells and a third of Z- covered, no side faces. Spiral (-10 dB) vs belt (-20 dB) arrangement, three planes.",
+   "overrides": {
+    "faults.release_stuck": true
+   },
+   "params": [
+    {
+     "id": "antenna.wrap",
+     "label": "wrapped antenna",
+     "values": [
+      "spiral",
+      "belt"
+     ]
+    },
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      5400.0,
+      37800.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Power stress",
+   "kind": "oat",
+   "duration_days": 3,
+   "note": "One heavier load or weaker source at a time, from release at 30 %. Includes the fixed TX draw (2 and 3 W no longer identical) and the new passive loads.",
+   "params": [
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      5400.0
+     ]
+    },
+    {
+     "id": "battery.capacity",
+     "label": "battery capacity (fade) [C]",
+     "values": [
+      4608.0,
+      3456.0
+     ]
+    },
+    {
+     "id": "eps.cell_eff",
+     "label": "cell efficiency (degraded)",
+     "values": [
+      0.2
+     ]
+    },
+    {
+     "id": "radio.p_tx",
+     "label": "radio TX draw at 1 W RF [W]",
+     "values": [
+      2,
+      3,
+      5
+     ]
+    },
+    {
+     "id": "radio.beacon_period",
+     "label": "beacon period [s]",
+     "values": [
+      15,
+      30
+     ]
+    },
+    {
+     "id": "obc.p_reduced",
+     "label": "OBC reduced-mode power [W]",
+     "values": [
+      0.2,
+      0.3
+     ]
+    },
+    {
+     "id": "eps.q_obc",
+     "label": "OBC passive draw [W]",
+     "values": [
+      0.01,
+      0.02
+     ]
+    },
+    {
+     "id": "eps.q_eps",
+     "label": "EPS passive draw [W]",
+     "values": [
+      0.01,
+      0.02
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Power stress: fade x plane x season",
+   "kind": "grid",
+   "duration_days": 3,
+   "note": "Battery new vs 60 % capacity in each Transporter plane at both solstices.",
+   "params": [
+    {
+     "id": "battery.capacity",
+     "label": "battery capacity [C]",
+     "values": [
+      5760.0,
+      3456.0
+     ]
+    },
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      5400.0,
+      37800.0
+     ]
+    },
+    {
+     "id": "mission.epoch",
+     "label": "epoch",
+     "values": [
+      "2027-06-21T00:00:00Z",
+      "2027-12-21T00:00:00Z"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VAT auto thrusting",
+   "kind": "grid",
+   "duration_days": 2,
+   "note": "auto mode with the thrust task and the thruster on the sequencer, deployed. Thrust cone x charge gate x plane: impulse per day, charge, pointing.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "adcs.mode": "auto",
+    "adcs.auto_thrust": true,
+    "vat.manual": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.auto_thrust_cone",
+     "label": "thrust cone [rad]",
+     "values": [
+      0.17453292519943295,
+      0.2617993877991494,
+      0.4537856055185257
+     ]
+    },
+    {
+     "id": "adcs.auto_thrust_soc",
+     "label": "thrust above charge",
+     "values": [
+      0.4,
+      0.6,
+      0.8
+     ]
+    },
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      5400.0,
+      37800.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VAT thrust roll",
+   "kind": "grid",
+   "duration_days": 2,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "Roll about the thrust axis: free vs nudged wings-up (+Y to zenith). See thrust_y_zenith_med and thrust_wings_up_frac.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "adcs.mode": "auto",
+    "adcs.auto_thrust": true,
+    "vat.manual": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.auto_thrust_roll",
+     "label": "thrust roll",
+     "values": [
+      "free",
+      "wings_up"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Worst case: power",
+   "kind": "grid",
+   "duration_days": 3,
+   "note": "Everything weak at once, from release: 20 % charge, battery at 80 %, cells 22 %, MPPT Y+ dead, 20 deg/s tip-off, beacon every 30 s. Three planes x both solstices.",
+   "overrides": {
+    "battery.soc_init": 0.2,
+    "battery.capacity": 4608.0,
+    "eps.cell_eff": 0.22,
+    "faults.mppt_dead": "yp",
+    "att.tipoff_rate": 0.3490658503988659,
+    "radio.beacon_period": 30
+   },
+   "params": [
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      5400.0,
+      37800.0
+     ]
+    },
+    {
+     "id": "mission.epoch",
+     "label": "epoch",
+     "values": [
+      "2027-06-21T00:00:00Z",
+      "2027-12-21T00:00:00Z"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Thermal re-check",
+   "kind": "grid",
+   "duration_days": 3,
+   "note": "Nominal design against the real part limits (cells -40/90, battery -20/60 and charge 0/45, camera 0/70, electronics -40/85): three planes x equinox and both solstices.",
+   "params": [
+    {
+     "id": "orbit.ltan",
+     "label": "LTAN [s]",
+     "values": [
+      81000.0,
+      5400.0,
+      37800.0
+     ]
+    },
+    {
+     "id": "mission.epoch",
+     "label": "epoch",
+     "values": [
+      "2027-03-20T00:00:00Z",
+      "2027-06-21T00:00:00Z",
+      "2027-12-21T00:00:00Z"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Repeats: radio",
+   "kind": "oat",
+   "duration_days": 2,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "Batch 1 ran these once; five seeds separate the effect from pass-to-pass scatter.",
+   "params": [
+    {
+     "id": "gs.min_elev",
+     "label": "minimum elevation [rad]",
+     "values": [
+      0.17453292519943295,
+      0.3490658503988659
+     ]
+    },
+    {
+     "id": "gs.rf.ext_noise",
+     "label": "ground noise above kT0B [dB]",
+     "values": [
+      4,
+      20
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Repeats: altitude",
+   "kind": "oat",
+   "duration_days": 2,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "Launch altitude with five seeds.",
+   "params": [
+    {
+     "id": "orbit.altitude",
+     "label": "altitude [m]",
+     "values": [
+      450000.0,
+      500000.0,
+      550000.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Repeats: ADCS disturbances",
+   "kind": "oat",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "note": "Camera level, deployed: aero lever arm 5 mm and the residual-dipole compensation off, five seeds.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false,
+    "adcs.mode": "level_hold"
+   },
+   "params": [
+    {
+     "id": "att.cp[1]",
+     "label": "aero centre-of-pressure offset Y [m]",
+     "values": [
+      0.005
+     ]
+    },
+    {
+     "id": "adcs.res_dipole_comp",
+     "label": "residual dipole compensation",
+     "values": [
+      0.0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Sensors: gyro",
+   "kind": "oat",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "Gyro white noise per sample = noise density x sqrt(bandwidth): ISM330DHCX 5, ISM330IS ~7 (assumed) mdps/sqrt(Hz) at 1 / 5 / 25 Hz; bias drift 0.005 (DHCX) / 0.015 (IS) / 0.05 deg/s per K. auto mode, deployed, MEKF.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false,
+    "adcs.mode": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.gyro_noise",
+     "label": "gyro noise [rad/s]",
+     "values": [
+      8.726646259971648e-05,
+      0.00012217304763960306,
+      0.0001954768762233649,
+      0.0002740166925631097,
+      0.0004363323129985824,
+      0.0006108652381980154
+     ]
+    },
+    {
+     "id": "adcs.gyro_bias_tc",
+     "label": "gyro bias drift [rad/s/K]",
+     "values": [
+      8.726646259971648e-05,
+      0.0008726646259971648
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Sensors: magnetometer",
+   "kind": "oat",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "Magnetometer noise from the bare MMC5983MA (0.04 uT) up to bus interference (1 uT), unknown hard iron, offset drift, and how much the filter trusts it. auto mode, deployed, MEKF.",
+   "overrides": {
+    "ops.start_deployed": true,
+    "sc.deployed": true,
+    "att.tipoff_rate": 0.017453292519943295,
+    "ops.auto": false,
+    "adcs.mode": "auto"
+   },
+   "params": [
+    {
+     "id": "adcs.mag_noise",
+     "label": "mag noise [T]",
+     "values": [
+      4e-08,
+      3e-07,
+      1e-06
+     ]
+    },
+    {
+     "id": "adcs.mag_bias_rand",
+     "label": "mag hard iron, unknown [T]",
+     "values": [
+      1e-06,
+      5e-06
+     ]
+    },
+    {
+     "id": "adcs.mag_bias_tc",
+     "label": "mag offset drift [T/K]",
+     "values": [
+      1e-08
+     ]
+    },
+    {
+     "id": "adcs.est_mag_sigma",
+     "label": "filter mag sigma [rad]",
+     "values": [
+      0.008726646259971648,
+      0.05235987755982989,
+      0.10471975511965978
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Sensors: torquer remanence",
+   "kind": "grid",
+   "duration_orbits": 6,
+   "seeds": [
+    1,
+    2,
+    3
+   ],
+   "note": "Iron-core remanence left after the degauss (share of max dipole, redrawn after each firing) x magnetometer distance from the cores. From release: detumble is the sensitive part (0.5 % at 20 mm stalled B-dot in a quick check).",
+   "params": [
+    {
+     "id": "adcs.mtq_remanence",
+     "label": "remanence after degauss",
+     "values": [
+      0.001,
+      0.005,
+      0.02
+     ]
+    },
+    {
+     "id": "adcs.mag_mtq_dist",
+     "label": "mag to torquer distance [m]",
+     "values": [
+      0.015,
+      0.025,
+      0.04
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -42,7 +42,7 @@ entities:
       raan: {value: 0, unit: deg, min: 0, max: 360, restart: true, desc: "[keplerian] RAAN"}
       argp: {value: 0, unit: deg, min: 0, max: 360, restart: true, desc: "[keplerian] Argument of perigee"}
       ta: {value: 0, unit: deg, min: 0, max: 360, restart: true, desc: "[keplerian] True anomaly"}
-      ballistic_coeff: {value: 19, unit: kg/m^2, min: 1, max: 500, desc: "m / (Cd A); 0.25 kg, Cd 2.2, mean area 6000 mm^2"} # ASSUMED
+      ballistic_coeff: {value: 38, unit: kg/m^2, min: 1, max: 500, desc: "m / (Cd A); 0.25 kg, 52 mm body with the bottom plate, controlled (prograde, wings edge-on to the flow). Tumbling about 18. From the decay model fitted to FossaSat / PocketQube tracking"} # ASSUMED
       drag_enabled: {value: true, desc: "Include atmospheric drag"}
 
   env:

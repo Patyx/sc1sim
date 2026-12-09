@@ -68,7 +68,7 @@ New on `radio`: `pa_eff, mode, beacon_len, beacon_period, tx_duty, cr,
 ldro_auto, sf_mode, sf_up_margin, sf_hyst, sf_dwell, snr_req[6], efficiency,
 link_dl_only, nf, ext_noise, cable_loss, q_log_kb, q_thumb_kb, q_hq_kb,
 q_init_log, q_init_thumb, q_init_hq, q_log_period`.
-New on `antenna`: `null_floor, stowed_loss` (`antenna.gain` = peak gain).
+New on `antenna`: `null_floor, wrap, stowed_loss` (`antenna.gain` = peak gain).
 Existing on `gs` (mission.yaml): `tx_power, antenna_gain, min_elev`.
 New entities at the end of mission.yaml: `gs.rf` (`beamwidth,
 max_point_loss, roll, pol_mode, pol_fixed, pol_iso, cable_loss, nf,
@@ -81,7 +81,7 @@ el_max, park_az, park_el, preposition`).
   -> ENU. `gs_b` = M^T (sat -> gs direction in ECI).
 * **Dipole**: G = G_peak + 10 log10[cos^2(pi/2 cos th) / sin^2 th], never below
   `antenna.null_floor`. Stowed (`sc.deployed` false): G = G_peak -
-  `stowed_loss`, no pattern.
+  wrap loss (`antenna.wrap`: spiral 10 dB, belt 20 dB, custom `stowed_loss`), no pattern.
 * **Rotator**: target = satellite az/el while `gs.in_view`; (AOS azimuth,
   `gs.min_elev`) when the next AOS is within `preposition`; park otherwise.
   Each axis moves toward the target by at most rate x dt; azimuth the short
@@ -113,8 +113,10 @@ el_max, park_az, park_el, preposition`).
 * **Queue**: items queued at start (`q_init_*`), plus a log item every
   `q_log_period`. Drained at the net bit rate while the link is up, the queue
   is not empty and `mode = downlink`.
-* **Power**: P_tx,dc = max(0, p_tx - 1 W / pa_eff) + P_rf / pa_eff (exactly
-  `p_tx` at 30 dBm; 1.0 W at 20 dBm with pa_eff 30 %). `off`: p_sleep, tx 0.
+* **Power**: P_tx,dc = max(0, p_tx - 1 W / eta) + P_rf / eta with
+  eta = max(pa_eff, 1 W / p_tx) (exactly `p_tx` at 30 dBm; 1.0 W at 20 dBm with
+  pa_eff 30 %; batch 2: a p_tx below 1 W / pa_eff means a better PA instead of
+  clamping to the same draw). `off`: p_sleep, tx 0.
   `beacon`: TX for the overlap of the step with the windows [k P, k P + L) in
   MET, RX otherwise. `downlink`: as beacon, but while downlinking TX fraction =
   `tx_duty` (beacons suspended). p_demand = f_tx P_tx,dc + (1 - f_tx) p_rx;
@@ -162,7 +164,7 @@ One contiguous channel block per direction, entity `link` ("Link budget"), group
 |---|---|---|
 | `tx_power` dBm | `radio.tx_power` | `gs.tx_power` |
 | `tx_feed` dB | `radio.cable_loss` | `gs.rf.feed_loss + gs.rf.cable_loss` |
-| `tx_gain` dBi | dipole pattern toward the gs (stowed: peak - stowed_loss) | `gs.antenna_gain` |
+| `tx_gain` dBi | dipole pattern toward the gs (stowed: peak - wrap loss: spiral 10 dB, belt 20 dB, custom `stowed_loss`) | `gs.antenna_gain` |
 | `tx_point` dB | 0 (pattern is in the gain) | Yagi pointing loss |
 | `pol` dB | see Polarization | see Polarization |
 | `fspl`, `atm`, `iono`, `scint` dB | FSPL, `gs.rf.atm_loss`, `iono.absorption` (0 when iono off), `iono.scint_margin` | same |

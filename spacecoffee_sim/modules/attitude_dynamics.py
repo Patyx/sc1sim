@@ -70,6 +70,7 @@ class AttitudeDynamics(SimModule):
         self.i_sun, self.i_rho, self.i_b = g("env.sun_eci"), g("env.density"), g("env.b_eci")
         self.i_m, self.i_mode = g("adcs.mtq_dipole"), g("adcs.mode")
         self.i_on = g("adcs.mtq_on_until")
+        self.i_rem = g("adcs.mtq_rem")      # batch 2: torquer remanence (adds to the residual dipole)
         self.I = None
         self.q = (1.0, 0.0, 0.0, 0.0)
         self.w = (0.0, 0.0, 0.0)
@@ -143,6 +144,8 @@ class AttitudeDynamics(SimModule):
             tmx = tmy = tmz = 0.0
         # residual dipole + constant
         rx_, ry_, rz_ = self.m_res
+        ir = self.i_rem
+        rx_, ry_, rz_ = rx_ + g(ir), ry_ + g(ir + 1), rz_ + g(ir + 2)
         cx, cy, cz = self.tau_c
         tdx = ry_ * bz - rz_ * by + cx
         tdy = rz_ * bx - rx_ * bz + cy

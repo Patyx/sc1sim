@@ -258,7 +258,7 @@ entities:
   faults:
     - section: Active faults (truth only)
       color: red
-      params: [mtq_x, mtq_y, mtq_z, mag, gyro, css_dead, deploy_wing_xp, deploy_wing_xm, deploy_antenna, mppt_dead, panel_degraded, radio_silent, radio_reset, tx_degrade, heater, thermistor_offset, obc_reboot]
+      params: [mtq_x, mtq_y, mtq_z, mag, gyro, css_dead, release_stuck, mppt_dead, panel_degraded, radio_silent, radio_reset, tx_degrade, heater, thermistor_offset, obc_reboot]
       channels: [faults.active, faults.radio_silent, faults.obc_down, faults.obc_reboots]
     - section: Fault settings
       color: grey

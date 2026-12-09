@@ -76,11 +76,11 @@ def test_lookup_matches_direct_and_analytic_wing_shadow():
             _unit(-0.7, 0.6, 0.2)]
     err = max(float(np.abs(tab.lookup(*d) - g.illum_direct(d, n)).max()) for d in dirs)
     # analytic: Sun in the XY plane at (1, 0.5, 0); X+ wing (45 mm span at 135 deg, 50 mm hinge)
-    # shadows a strip of Y+ of length span*sin45*(sx-sy)/sy over |z| < 25 mm of the 55 mm face
+    # shadows a strip of Y+ of length span*sin45*(sx-sy)/sy over |z| < 25 mm of the face (body_size)
     s = dirs[0]
-    hx = 0.0275
+    hx = sim.params.get("sc.body_size")[0] / 2
     strip = min(2 * hx, 0.045 * math.sin(math.radians(45)) * (s[0] - s[1]) / s[1])
-    analytic = s[1] * (1 - strip / (2 * hx) * (0.050 / 0.055))
+    analytic = s[1] * (1 - strip / (2 * hx) * (0.050 / (2 * hx)))
     fine = g.illum_direct(s, 110)[S["yp"]]
     lut = tab.lookup(*s)[S["yp"]]
     RESULTS["lookup"] = (f"max |table - direct| over 5 directions {err:.4f}; Y+ under wing shadow: "

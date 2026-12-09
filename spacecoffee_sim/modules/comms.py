@@ -317,7 +317,8 @@ class CommsModule(SimModule):
         self.nf_sat, self.fa_sat, self.cab_sat = p("radio.nf"), p("radio.ext_noise"), p("radio.cable_loss")
         self.impl_sat = p("radio.impl_loss")
         self.g_peak, self.g_floor = p("antenna.gain"), p("antenna.null_floor")
-        self.stowed_loss = p("antenna.stowed_loss")
+        wrap = str(p("antenna.wrap"))      # batch 2: wrapped-antenna arrangement while stowed
+        self.stowed_loss = {"spiral": 10.0, "belt": 20.0}.get(wrap, p("antenna.stowed_loss"))
         self.deployed = bool(p("sc.deployed"))
         # ground RF
         self.tx_gs, self.g_yagi = p("gs.tx_power"), p("gs.antenna_gain")
@@ -366,8 +367,11 @@ class CommsModule(SimModule):
         # power (SI: W)
         self.mode = p("radio.mode")
         self.p_rf_w = 10.0 ** (self.tx_sat / 10.0) * 1e-3
-        eta = p("radio.pa_eff")
-        self.p_tx_dc = max(0.0, p("radio.p_tx") - 1.0 / eta) + self.p_rf_w / eta
+        # radio.p_tx is the draw at 1 W RF: overhead + 1 W / pa_eff. Batch 2 fix: a p_tx below
+        # 1 W / pa_eff used to clamp to the same draw; now it means a more efficient PA, no overhead.
+        p_tx = p("radio.p_tx")
+        eta = max(p("radio.pa_eff"), 1.0 / p_tx) if p_tx > 0 else p("radio.pa_eff")
+        self.p_tx_dc = max(0.0, p_tx - 1.0 / eta) + self.p_rf_w / eta
         self.p_rx, self.p_sleep = p("radio.p_rx"), p("radio.p_sleep")
         self.b_len, self.b_per = p("radio.beacon_len"), p("radio.beacon_period")
         self.tx_duty = p("radio.tx_duty")

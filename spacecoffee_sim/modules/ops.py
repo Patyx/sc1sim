@@ -31,6 +31,7 @@ from ..ops.defs import (SIM_COMMANDS, MODE_IDS, MODE_NAME, Command, command_defs
 
 M = {m: i for i, m in enumerate(MODE_IDS)}
 DEPLOY_ELEMENTS = ("wing.xp", "wing.xm", "antenna")
+RELEASE_BURN = "antenna"     # batch 2: one burn resistor / dyneema line holds the wrapped antenna and both wings
 HISTORY = 200            # finished commands kept in the schedule list
 
 
@@ -388,50 +389,45 @@ class OpsModule(SimModule):
         self._publish(met)
 
     def _deploy_step(self, met):
+        """Batch 2: a single release. The antenna is wrapped around both wings and held by one
+        dyneema line on the antenna burn resistor; one roll per attempt releases everything."""
         ev = self.ctx.events
         pend = [e for e in DEPLOY_ELEMENTS if not self.released[e]]
+        burn = RELEASE_BURN
         if self.dep_state == "wait" and met >= self.dep_t - 1e-9:
             if not pend:
                 self._deploy_done(met)
                 return
             self.attempt += 1
-            for e in pend:
-                self._set(f"{e}.burn_on", True)
-                self.burn_end[e] = met + self.burn_time[e]
-            self.dep_t = met + max(self.burn_time[e] for e in pend)
+            self._set(f"{burn}.burn_on", True)
+            self.dep_t = met + self.burn_time[burn]
             self.dep_state = "burn"
-            ev.log("ops", f"Deploy attempt {self.attempt}: burning {', '.join(pend)}", source=self.name,
+            ev.log("ops", f"Deploy attempt {self.attempt}: burning the release line", source=self.name,
                    data={"attempt": self.attempt, "elements": pend})
-        if self.dep_state == "burn":
-            for e in pend:
-                if self.ctx.params.get(f"{e}.burn_on") and met >= self.burn_end[e] - 1e-9:
-                    self._set(f"{e}.burn_on", False)
-            if met >= self.dep_t - 1e-9:
+        if self.dep_state == "burn" and met >= self.dep_t - 1e-9:
+            self._set(f"{burn}.burn_on", False)
+            if self.rng.random() < self.p_dep and not self._burn_fault():   # phase 11 C: release stuck
                 for e in pend:
-                    self._set(f"{e}.burn_on", False)
-                    if self.rng.random() < self.p_dep and not self._burn_fault(e):   # phase 11 C: burn never releases
-                        self.released[e] = True
-                        ev.log("ops", f"{e} released (attempt {self.attempt})", source=self.name,
-                               data={"element": e, "attempt": self.attempt})
-                    else:
-                        ev.log("ops", f"{e} not released (attempt {self.attempt})", source=self.name,
-                               level="warn", data={"element": e, "attempt": self.attempt})
-                pend = [e for e in DEPLOY_ELEMENTS if not self.released[e]]
-                if not pend:
-                    self._deploy_done(met)
-                elif self.attempt >= 1 + self.retries:
-                    ev.log("ops", f"Deploy failed after {self.attempt} attempts: {', '.join(pend)} stowed; "
+                    self.released[e] = True
+                ev.log("ops", f"Released: {', '.join(pend)} (attempt {self.attempt})", source=self.name,
+                       data={"elements": pend, "attempt": self.attempt})
+                self._deploy_done(met)
+            else:
+                ev.log("ops", f"Release not achieved (attempt {self.attempt})", source=self.name,
+                       level="warn", data={"attempt": self.attempt})
+                if self.attempt >= 1 + self.retries:
+                    ev.log("ops", f"Deploy failed after {self.attempt} attempts: antenna wrapped, wings stowed; "
                                   f"sc.deployed stays false", source=self.name, level="error",
                            data={"stowed": pend})
                     self._enter(M["detumble"], "deploy attempts exhausted")
                 else:
                     self.dep_state, self.dep_t = "wait", met + self.gap
 
-    def _burn_fault(self, e) -> bool:
-        """Phase 11 C: faults.deploy_<element> set: the burn never releases this element."""
+    def _burn_fault(self) -> bool:
+        """Phase 11 C / batch 2: faults.release_stuck set: no burn ever releases."""
         if self.i_fdep is None:
             return False
-        return self.ctx.tm.v[self.i_fdep + DEPLOY_ELEMENTS.index(e)] > 0.5
+        return self.ctx.tm.v[self.i_fdep] > 0.5
 
     def _reboot(self, met):
         """Phase 11 C: OBC watchdog reboot: the on-board schedule (RAM) is lost, the software
