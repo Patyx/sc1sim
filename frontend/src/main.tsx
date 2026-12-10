@@ -1,7 +1,9 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
-import { connect } from "./lib/store";
+import { connect, loadServerSettings } from "./lib/store";
 import "./styles.css";
 
-connect();
-createRoot(document.getElementById("root")!).render(<App />);
+loadServerSettings().finally(() => {
+  connect();
+  createRoot(document.getElementById("root")!).render(<App />);
+});

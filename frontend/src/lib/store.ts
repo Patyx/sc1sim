@@ -49,31 +49,31 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Settings = {
   uiScale: 1, telemetryFirst: true, smooth: true, showHud: true,
   leftW: 270, rightW: 350, bottomH: 230, showLeft: true, showRight: true, showBottom: true,
-  rateFull: 5, linkFx: true, realistic: true, clouds: true, barOpacity: 0.5, satStable: true, sunshine: 1, manualRate: 2,
-  ambient: 1, nightEarth: 1, earthshine: 1, moon: true, atmosphere: true, stars: true, texRes: 8192, stateIcons: true, viewIcons: true,
+  rateFull: 1.6, linkFx: true, realistic: true, clouds: true, barOpacity: 0.2, satStable: true, sunshine: 1.05, manualRate: 2,
+  ambient: 1.2, nightEarth: 0.9, earthshine: 1.35, moon: true, atmosphere: true, stars: true, texRes: 8192, stateIcons: true, viewIcons: true,
   ghost: false, navball: true, inspCompact: false, aurora: true, auroraKp: 3,
   showSaa: true, showFootprint: true, sparklines: true,
-  aosAction: "1x", pauseOnAlarm: false, lensFlare: true, plume: true,
-  edges: true, bloom: false, bloomStrength: 0.1, shadows: false, reflections: false, anisoMax: false,
-  oceanGain: 2, sunGlint: true, haze: 1,
-  heroAngle: -15, heroOrbit: 0, cineOrbit: 0, cineEdits: {}, cineEditsVer: 2, tiledEarth: true, cleanSat: false,
-  camExposureUi: false, oceanMask: true, waterLoose: 0.5, cityLights: 1, twilight: 1, cloudShadow: 1, cloudBright: 1, lightning: true,
-  starsNight: 1, starsDay: 0.45, starFade: 1, auroraBright: 1, sunsetGlow: 1, limbStrength: 1,
-  bodyColor: "#1c2846", cellGloss: 1, flareStrength: 1, ledBright: 1,
+  aosAction: "none", pauseOnAlarm: false, lensFlare: true, plume: true,
+  edges: false, bloom: true, bloomStrength: 0.08, shadows: true, reflections: true, anisoMax: true,
+  oceanGain: 1, sunGlint: true, haze: 1.6,
+  heroAngle: -90, heroOrbit: 40, cineOrbit: -23, cineEdits: {}, cineEditsVer: 2, tiledEarth: true, cleanSat: false,
+  camExposureUi: false, oceanMask: true, waterLoose: 3, cityLights: 1.05, twilight: 1, cloudShadow: 1.45, cloudBright: 1, lightning: true,
+  starsNight: 1, starsDay: 0.4, starFade: 2.15, auroraBright: 0.8, sunsetGlow: 1, limbStrength: 1,
+  bodyColor: "#878787", cellGloss: 0.55, flareStrength: 0.95, ledBright: 0.9,
 };
-/** phase 35: first start on a very weak GPU (software rendering, or textures under 8k): the MAP look and the
- *  LOW graphics preset instead of REALISTIC / MEDIUM. Only when nothing is saved yet. */
+/** phase 35: first start on a very weak GPU (software rendering, or textures under 8k): lighter graphics.
+ *  The look stays REALISTIC (owner, 2026-12-10). Only when nothing is saved yet. */
 function lowSpecDefaults(): Partial<Settings> {
   try {
     const gl = document.createElement("canvas").getContext("webgl");
-    if (!gl) return { realistic: false };
+    if (!gl) return {};
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
     const renderer = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
     const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
     const mem = (navigator as unknown as { deviceMemory?: number }).deviceMemory;
     gl.getExtension("WEBGL_lose_context")?.loseContext();
     const weak = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(renderer) || maxTex < 8192 || (mem !== undefined && mem <= 2);
-    return weak ? { realistic: false, tiledEarth: false, texRes: 4096, clouds: false, aurora: false, lensFlare: false } : {};
+    return weak ? { tiledEarth: false, texRes: 4096, clouds: false, aurora: false, lensFlare: false } : {};
   } catch {
     return {};
   }
@@ -236,7 +236,38 @@ export function setUi(patch: Partial<Pick<Store, "naming" | "page" | "overlay" |
 export function setSettings(patch: Partial<Settings>) {
   store.settings = { ...store.settings, ...patch };
   save("settings", store.settings);
+  pushServerSettings();
   emit();
+}
+// Settings are also kept by the server in saves/ui_settings.json: browser storage belongs to one address
+// (host and port), and the launcher moves to the next free port when 8000 is busy, which used to start
+// the app with fresh defaults.
+let serverSettings = false;
+let putTimer: number | undefined;
+function pushServerSettings() {
+  if (!serverSettings) return;
+  window.clearTimeout(putTimer);
+  putTimer = window.setTimeout(() => {
+    fetch("/api/ui-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(store.settings) })
+      .catch(() => { /* server gone: browser storage still has them */ });
+  }, 400);
+}
+/** Before the first render: take the settings kept by the server; with none kept yet (first start of
+ *  this install), hand it this browser's settings or the defaults so they stay from now on. */
+export async function loadServerSettings() {
+  try {
+    const r = await fetch("/api/ui-settings", { cache: "no-store" });
+    if (!r.ok) return;
+    const s = (await r.json()) as Partial<Settings> | null;
+    serverSettings = true;
+    if (s && typeof s === "object") {
+      store.settings = { ...DEFAULT_SETTINGS, ...s };
+      save("settings", store.settings);
+      emit();
+    } else {
+      pushServerSettings();
+    }
+  } catch { /* an older server without the endpoint: browser storage only */ }
 }
 export function setTempAbsolute(v: boolean) {
   store.tempAbsolute = v;

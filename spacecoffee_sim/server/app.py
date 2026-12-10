@@ -80,6 +80,26 @@ def create_app(runner: SimRunner) -> FastAPI:
     def events(since: int = 0, limit: int = 500):
         return [e.to_json() for e in sim.events.since(since, limit)]
 
+    # UI settings kept next to the app (saves/ui_settings.json), not only in the browser: browser
+    # storage belongs to one address, and the launcher moves to the next free port when 8000 is busy,
+    # which used to start the app with fresh defaults
+    UI_FILE = PACKAGE_ROOT / "saves" / "ui_settings.json"
+
+    @app.get("/api/ui-settings")
+    def get_ui_settings():
+        try:
+            return JSONResponse(json.loads(UI_FILE.read_text("utf-8")))
+        except (OSError, ValueError):
+            return JSONResponse(None)
+
+    @app.put("/api/ui-settings")
+    def put_ui_settings(body: dict = Body(...)):
+        UI_FILE.parent.mkdir(exist_ok=True)
+        tmp = UI_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(body, indent=1), "utf-8")
+        tmp.replace(UI_FILE)
+        return {"ok": True}
+
     @app.get("/api/model")
     def model():
         files = sorted(p.name for p in MODEL_DIR.glob("*.obj")) if MODEL_DIR.exists() else []
