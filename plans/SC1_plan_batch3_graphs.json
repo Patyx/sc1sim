@@ -1,0 +1,28 @@
+{
+ "name": "SC-1 batch 3: presentation graphs",
+ "note": "Finer grids for presentation surfaces. All at the default plane (LTAN 10:30) and default epoch; no plane or season splits.",
+ "workers": 8,
+ "defaults": {"att_model": "dynamic", "duration_days": 1, "overrides": {"ops.auto": true}},
+ "sweeps": [
+  {"name": "Battery heater surface", "kind": "grid", "duration_days": 3,
+   "note": "Battery heater energy over MLI emittance x MLI conductance to the frame (3D surface).",
+   "params": [
+    {"id": "battery.mli_eps", "label": "MLI emittance", "values": [0.01, 0.02, 0.035, 0.05, 0.08, 0.12, 0.2, 0.3]},
+    {"id": "thermal.g_battery", "label": "MLI conductance [W/K]", "values": [0.002, 0.003, 0.005, 0.007, 0.01, 0.015, 0.02, 0.03, 0.05, 0.1]}]},
+  {"name": "Camera insulation", "kind": "grid", "duration_days": 3,
+   "note": "Camera to frame conductance: lower = more insulation around the sensor and its board. Coldest camera and hours below 0 C.",
+   "params": [
+    {"id": "thermal.g_camera", "label": "camera to frame [W/K]", "values": [0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5]}]},
+  {"name": "Data surface", "kind": "grid", "duration_days": 1,
+   "note": "Downlink capacity over ground antenna gain x local noise at the station (3D surface).",
+   "params": [
+    {"id": "gs.antenna_gain", "label": "ground antenna gain [dBi]", "values": [6, 9, 12, 15, 18]},
+    {"id": "gs.rf.ext_noise", "label": "local noise at the station [dB]", "values": [0, 5, 10, 15, 20]}]},
+  {"name": "Detumble with fusion", "kind": "grid", "duration_orbits": 4, "seeds": [1, 2],
+   "note": "Same grid as the raw-magnetometer cliff run in the cloud (random remanence only, no systematic part), with gyro+magnetometer fusion on. Before/after pair.",
+   "overrides": {"adcs.mag_fusion": "fused", "adcs.mtq_rem_sys": 0},
+   "params": [
+    {"id": "adcs.mtq_remanence", "label": "remanence after degauss", "values": [0.0005, 0.001, 0.002, 0.003, 0.005, 0.01, 0.02]},
+    {"id": "adcs.mag_mtq_dist", "label": "mag to torquer distance [m]", "values": [0.012, 0.015, 0.02, 0.025, 0.03, 0.04]}]}
+ ]
+}
