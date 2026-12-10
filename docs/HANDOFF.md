@@ -152,7 +152,8 @@ LIVE (Orbit / Satellite / Ground / Camera tabs), PARAMS (search, presets), RESEA
 3. Seasonal studies; orbit lifetime with and without thruster (beta-angle option in RESEARCH: done in phase 12).
 4. Parameter sweeps (explicitly at the end).
 5. Time scrubbing/replay, camera footprint on the globe, deployment animation (power-flow diagram, navball, coarse-step flag: done in phase 12).
-6. Later/optional: launch cinematic, TinyGS stations, firmware-in-the-loop hooks, real-telemetry mission-control mode, outreach mode, "what if" momentum options (small reaction wheel, passive magnet + hysteresis rods).
+6. **Thermal model rework for the printed frame** (owner, 2026-12-10). The frame will be printed polycarbonate (PC) with a few metal heat paths and heat-reservoir blocks inside, not the 77 g aluminium block the model assumes today (`thermal.m_frame` 76.8 g, `cp_frame` 900 J/kg/K, one isothermal node). To do: model PC as a poor conductor (k ≈ 0.2 W/m·K, cp ≈ 1.2 kJ/kg·K) split into several nodes so gradients across the frame show; give each heat path and reservoir block its own node (mass, material, cp) and link it to the parts it serves; derive the conductances (`face.*.g_frame`, `thermal.g_battery`, `g_obc`, `g_radio`, `g_camera`, wing hinges) from geometry and material (k·A/L, contact conductance) instead of the current guesses (0.1 W/K assumes metal contact). All temperature and battery-heater results so far rest on the aluminium frame and must be re-run after the rework.
+7. Later/optional: launch cinematic, TinyGS stations, firmware-in-the-loop hooks, real-telemetry mission-control mode, outreach mode, "what if" momentum options (small reaction wheel, passive magnet + hysteresis rods).
 Dropped for now: loading the OBJ CAD model (the placeholder model is good enough).
 
 ## 11. Phase 11 brief (agreed with the owner on 2026-11-25)
